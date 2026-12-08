@@ -531,7 +531,51 @@ VAULT/
   _logs/history.tsv, runs/<run log>, health.html, health.log
 ```
 
-## 9. Lifecycle: vault, boot card and NAS
+## 9. fo-ctl: the gate (L2, Rust)
+
+The only way the Python layer can ask the core to act.
+
+### How it is called (proposed, pending owner OK)
+- **`fo-core`** is one long-running Rust program (root) that holds all core state
+  (vault, queue, questions, sessions). udev only tells it "a disk appeared".
+- **`fo-ctl`** is a small client that sends a command to `fo-core` over a **local
+  Unix socket** (not reachable from any network).
+- `fo-core` checks **who is calling** (the OS reports the caller's user ID) and
+  allows only the commands that caller may use.
+- **No `sudo`**: nothing in the Python layer ever runs as root. (Replaces the
+  handover's "sudo with fixed verbs".)
+- `fo-health` stays a separate program, so the watcher doesn't depend on what it watches.
+
+### Commands
+| Command | Used by | The core checks | Effect |
+|---|---|---|---|
+| `status` | anyone | none | Read-only status |
+| `answer <question> <option> [--confirm]` | screen | Question open, disk present, option offered. **Vault needs `--confirm`** (double-tap enforced by the core too; pending owner OK) | Classifies the disk |
+| `set-owner <session> <user>` | screen | Session exists, user in profiles | Appends to `owner.json`, rewrites `SESSION.txt` |
+| `reverify` | screen | Card inserted, nothing else running | Queues a card re-verify |
+| `flight on\|off` | screen | none | Radios off/on, confirmed by read-back |
+| `flight restore` | boot unit (root only) | none | Applies the saved state |
+| `shutdown [--force]` | screen, power button | `--force` needed while a run is active | Clean shutdown sequence |
+| `publish` | shot checks, review, geotag | Schema valid; only sidecar/JSON files; only inside the matching session folder; **never replaces a photo**; respects the vault reserve | Copies Python outputs from the boot card to the vault |
+| `config schema` | config page | none | Settings list and allowed values |
+| `config apply <file>` | config page | Only known settings and allowed values | Replaces `ogbpi.toml` atomically, keeps the old version |
+
+- No manual "check vault" command: the overnight check, logs and alerts cover it.
+
+### Rules for every command
+- **There is no delete, move or format command, and no way to build one.** The only
+  removal on the vault is the core's own `.fo-part` cleanup, which no command can trigger.
+- **Every call is logged:** caller, command, arguments, result.
+- **JSON output, clear exit codes, versioned protocol.**
+- **`fo-core` down:** `fo-ctl` fails loudly and `fo-health` reports it.
+
+### Alerts and push notifications
+- On screen and in `health.html`: P0 (the main alert channels).
+- **Push notifications to the phone: P1.** The rig has no SIM, so alerts queue and
+  are sent when it is online (Opal router, home Wi-Fi) and flight mode is off.
+  Service to decide (for example ntfy or Pushover).
+
+## 10. Lifecycle: vault, boot card and NAS
 
 The vault is not a permanent library. It is a working buffer that lets camera
 cards be rotated in the field and lets the Pi be used for review. Photos end up
@@ -561,13 +605,15 @@ on the NAS; the vault is then reformatted and reused.
    full to a new vault. This is correct: the new vault doesn't hold it.
 9. **Formatting the vault at home is the point where the rig's protection ends.**
    The `.xxh128` manifests travel with the photos so the NAS copy can be proven
-   complete before the vault is formatted (see the home check in §10).
+   complete before the vault is formatted (see the home check in §11).
 
-## 10. Still open
+## 11. Still open
 See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
 - **NAS reads exFAT?** Depends on the NAS make and model (open question 1). If not, import from the Mac.
+- **fo-ctl:** Unix socket + caller check instead of `sudo`; core enforces the double-tap (`--confirm`). Proposed, awaiting OK.
+- **Push notifications (P1):** which service.
 - **Home check (proposed P1):** a small script, run on the Mac or NAS, that checks the NAS copy against the `.xxh128` manifests and answers "all N files present and identical: safe to format the vault".
 - **Questions when the screen app is dead:** should the Rust fallback screen also show the question (left half Vault, right half Camera card)? Proposed, not yet agreed.
 - **Desk test:** format a card in each camera and confirm the card ID changes (expected by the filesystem standard; verified, not assumed).
