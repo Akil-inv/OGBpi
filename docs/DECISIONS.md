@@ -220,19 +220,46 @@ first time; automatic after that.
 
 ### Classification when a disk appears: checks in order
 
-The core runs these checks in order and stops at the first one that decides.
+The core decides on its own only in the clear cases (checks 1 and 4). In every
+other case **the core does not decide: it asks the user**, and then carries out
+the answer.
 
 | # | Check | If yes | If no |
 |---|---|---|---|
 | 1 | **Size ≤ 512 GB** (`VAULT_MIN_SIZE`)? | **Camera card.** Backed up, never written to. Stop | Go to 2 |
 | 2 | Has a vault marker (`.ogbpi/vault.json`)? | Go to 3 | Go to 5 |
-| 3 | Marker's filesystem UUID matches the disk? | Go to 4 | It's a copy or restore: treat as new. Go to 5 |
-| 4 | Is another vault already active? | **Ignored**: "Second vault ignored". Never backed up, never written to. Stop | **Known vault: adopted automatically** (boot, loose cable, UAS drop-out, no screen needed). Stop |
-| 5 | Has a camera `DCIM` folder? | **Refused as vault**: "This looks like a camera card". Not backed up either (it's over the size limit); the owner decides. Stop | Go to 6 |
-| 6 | Is another vault already active? | **Ignored**: "Second vault ignored". Stop | Go to 7 |
-| 7 | Is the disk empty? | Screen: "Use this disk as the VAULT?" **One tap** to enroll | Screen: same question, **double-tap** to enroll (it already has files) |
+| 3 | Marker's filesystem UUID matches the disk? | Go to 4 | It's a copy or restore: treat as unknown. Go to 5 |
+| 4 | Is another vault already active? | Go to 5 (unknown) | **Known vault: adopted automatically** (boot, loose cable, UAS drop-out, no screen needed). Stop |
+| 5 | **Unknown large disk: ask the user** (see below) | | |
 
-Enrolling needs the screen. Until it's confirmed, nothing is written to the disk.
+### What the question shows
+
+| Situation | Options offered | Indicator shown with the question |
+|---|---|---|
+| Another vault is already active | **Camera card** / **Ignore** | "A vault is already in use" |
+| Disk has camera files (`DCIM`), camera files total **> 512 GB** | **Vault** / **Camera card** | Info: "Has 740 GB of camera files, more than any card holds. Probably copied files" |
+| Disk has camera files, camera files total **≤ 512 GB** | **Vault** / **Camera card** | **Amber warning**: "This looks like a camera card. Choosing Vault will write to it" |
+| No camera files, disk empty | **Vault** / **Camera card** | "Empty disk" |
+| No camera files, disk has other files | **Vault** / **Camera card** | "Disk has 120 GB of files" |
+
+- The indicator is a warning, not a block: the user can still choose Vault.
+- Choosing **Vault** writes to the disk, so it needs a **double-tap**.
+  **Camera card** and **Ignore** are one tap (read-only, harmless).
+
+### Asking the user (core ↔ screen)
+1. The core posts a **question** in `status.json`: question ID, disk name, label,
+   size, camera-file total, options, indicator. The disk name flashes on screen.
+2. The screen (L3) shows it and relays the tap: `fo-ctl answer <question-id> <option>`.
+3. The core checks the answer (same disk still present, question still open,
+   option was offered), then acts.
+4. **No answer never means a default.** The disk waits, untouched. Other camera
+   cards keep backing up meanwhile. Several questions are shown one after another.
+5. **Disk pulled before an answer:** the question is cancelled; a late tap is
+   rejected (ID no longer open).
+6. **Answers are remembered**, so each disk is asked about once:
+   Vault → marker written on the disk; Camera card → its UUID stored on the boot
+   card (nothing is ever written to a card).
+7. **Every answer is logged** (when, which disk, which option, which indicator was shown).
 
 - `VAULT_MIN_SIZE` is a setting (default 512 GB). Lower it for testing with a
   small USB drive; raise it if a camera card bigger than 512 GB is ever bought.
@@ -241,8 +268,8 @@ Enrolling needs the screen. Until it's confirmed, nothing is written to the disk
   card only mirrors it, so a reflashed boot card loses nothing.
 - **Identity = marker ID + filesystem UUID.** A reformatted vault always gets a new
   UUID, so it is always a new vault.
-- **No screen:** a known vault is adopted automatically and backups run. Enrolling
-  a new vault needs the screen (done at home).
+- **No screen:** a known vault is adopted automatically and backups run. A
+  question needs the screen; until it is answered nothing is written to the disk.
 
 ### Vault removed and re-attached
 - Vault removed: the vault slot is empty. Any backup in progress goes red.
@@ -318,6 +345,7 @@ See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
 - **Home check (proposed P1):** a small script, run on the Mac or NAS, that checks the NAS copy against the `.xxh128` manifests and answers "all N files present and identical: safe to format the vault".
+- **Questions when the screen app is dead:** should the Rust fallback screen also show the question (left half Vault, right half Camera card)? Proposed, not yet agreed.
 - Benchmark on the Pi: copy speed, start times, screen redraw (confirms §1's estimates).
 - The bash prototype in `prototype/` (built from the 6 Dec doc before the
   handover): discard, or keep as reference.
