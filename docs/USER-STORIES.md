@@ -20,6 +20,7 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 | A1 | As the owner, I plug in a new vault and confirm it once on screen, so the rig knows its vault from then on | T |
 | A2 | As the owner, I set up profiles (me, son) and settings on the config page over SSH, so the rig knows who can own photos | T |
 | A3 | As the owner, before a trip I see the rig's state at a glance (vault, last vault check, clock and zone, flight mode), so I know it's ready | T |
+| A4 | As the owner, I add, rename or remove a user on the config page. A removed user disappears from the "Whose photos?" picker, but sessions they own keep their name ("former user"); no file is touched | T |
 
 ### B. Dump in the field
 | # | Story | Phase |
@@ -59,6 +60,7 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 | D5 | As the owner, I see the history of dumps (today and the trip) | T |
 | D6 | As the owner, I always see vault free space, and am warned before it runs out | T |
 | D7 | As the owner, I see the time zone and where it came from | T |
+| D8 | As the owner, I see the rig's health: CPU temperature and whether it is slowing down to cool, power dips, fan, and current speed vs expected (card read, vault write). I'm alerted when it is hot or a backup is unusually slow, with the likely cause (heat, slow card, USB link dropped to a slower mode) | T |
 
 ### E. Lodge, evening
 | # | Story | Phase |
@@ -66,6 +68,8 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 | E1 | As the owner, I leave the rig on overnight and the vault is checked; next morning I see the result | T |
 | E2 | As the owner, I import my watch track and photos get locations and sightings | L |
 | E3 | As the owner, I see the rig's status on my phone, and get a push notification on problems | L (P1) |
+| E4 | As the owner, I correct a location: pick a place from the list for a session or a sighting, or fix a camera's clock offset and re-match. A new XMP sidecar version is written (published to the vault); the NEF is never touched | L (with geotag) |
+| E5 | As the owner, I browse PhotoVault on my NAS over Tailscale and show it on the lodge TV through the Pi's HDMI, so my phone stays free | L (P2) |
 
 ### F. Home
 | # | Story | Phase |
@@ -101,9 +105,14 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 | S15 | **Shutdown** | "Safe to unplug when the screen goes dark" | none | none |
 | S16 | **Fallback** (Rust, screen app dead) | Verdict colour + counts, "Screen app failed: reason" | none | none |
 | S17 | **Review** (later) | Burst, flags, best frame | KEEP / REJECT, reject flagged in burst | none |
+| S18 | **System** | CPU temperature and trend, slowing-down-to-cool flag, power dips, fan, card read and vault write MB/s vs expected, USB link mode, uptime | Nav | Temperature, speed gauges |
+| S19 | **Location** (later, with geotag) | Session/sighting location and source (camera GPS, track, place list) | Pick place, fix clock offset, re-match | none |
+| — | **Config page** (web, SSH only, not the screen) | Users (add, rename, remove), settings | Save through `fo-ctl` checks | none |
+| — | **PhotoVault on TV** (later, P2) | Full-screen browser on HDMI over Tailscale | TV remote / phone | none |
 
 Top bar on every screen (except S12 and S15): vault free, flight ✈, alerts count,
-zone and time.
+zone and time, and a **temperature chip** that appears only when the rig is warm
+(amber) or slowing down to cool (red). Tapping it opens S18.
 
 ## Story → screen map
 
@@ -111,6 +120,7 @@ zone and time.
 |---|---|
 | A1 | S3 |
 | A2 | Config page (SSH, not the screen) |
+| A4 | Config page; S4/S10 picker reflects it |
 | A3 | S1, top bar |
 | B1, B2 | S4 |
 | B3 | S5 |
@@ -135,9 +145,12 @@ zone and time.
 | D5 | S13 |
 | D6 | Top bar, vault bar on S1/S4/S7/S9 |
 | D7 | Top bar, S1 |
+| D8 | Top bar temperature chip, S18, S14 alerts |
 | E1 | S1 (last vault check), S14 if problems |
 | E2 | Later (geotag screen) |
 | E3 | Phone page (P1) |
+| E4 | S19 (later) |
+| E5 | PhotoVault on TV (P2) |
 | F1 | `SESSION.txt` on the vault (not the screen) |
 | F2 | Home check (P1) |
 | F3 | S3 |
@@ -147,7 +160,9 @@ zone and time.
 ## Open for the owner
 1. Missing stories?
 2. Phase: is anything marked T not needed for the trip, or anything marked L needed?
-3. Nav: four buttons today (History, Re-verify, Flight, Shut down). The stories add
+3. **System screen (S18):** reached by tapping the temperature chip, or from
+   Alerts. Does it need its own nav button?
+4. Nav: four buttons today (History, Re-verify, Flight, Shut down). The stories add
    **Photos** (S10–S12) and **Alerts** (S14). Proposal: nav = **Photos, Re-verify,
    Flight, Shut down**; History becomes a tab inside Photos; Alerts open by tapping
    the alert count in the top bar.
