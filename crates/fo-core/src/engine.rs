@@ -60,6 +60,9 @@ pub struct Job {
     pub started_at: String,
     /// Space on the vault that is never written into.
     pub reserve_bytes: u64,
+    /// Set to stop the run cleanly (shutdown during a backup). Files not yet
+    /// proven go on the recon list; the card is not safe to format.
+    pub stop: Arc<AtomicBool>,
     pub faults: Faults,
 }
 
@@ -97,7 +100,7 @@ pub enum Verdict {
     Red,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Outcome {
     pub verdict: Verdict,
     pub files_on_card: usize,
@@ -365,7 +368,12 @@ fn pipeline(
             (&read_bytes, &verified_bytes, &card_removed, &reserve_hit, &final_of);
         let a = s.spawn(move || {
             for (idx, p) in plan.iter().enumerate() {
-                let msg = if card_removed.load(Ordering::SeqCst) {
+                let msg = if job.stop.load(Ordering::SeqCst) {
+                    Copied::Failed {
+                        idx,
+                        reason: "stopped for shutdown".into(),
+                    }
+                } else if card_removed.load(Ordering::SeqCst) {
                     Copied::Failed {
                         idx,
                         reason: "card removed".into(),

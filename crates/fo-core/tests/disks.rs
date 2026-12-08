@@ -92,7 +92,7 @@ fn card_is_locked_and_backed_up_to_enrolled_vault() {
     assert!(fs::write(cm.join("x"), b"x").is_err(), "the card can't be written");
     let facts = Facts {
         size: pc.size,
-        used: disk::used_bytes(&cm).unwrap(),
+        used: disk::content_bytes(&cm, 200_000),
         camera_bytes: disk::camera_bytes(&cm),
         ..Default::default()
     };
@@ -129,6 +129,7 @@ fn card_is_locked_and_backed_up_to_enrolled_vault() {
         session_name: format!("2026-12-20_0614_card_{}", identity::short_card_id(&pc)),
         started_at: "2026-12-20 06:14".into(),
         reserve_bytes: 1_000_000,
+        stop: Default::default(),
         faults: Faults::default(),
     };
     let o = engine::run(&job, &|_| {}).unwrap();

@@ -181,6 +181,47 @@ pub fn used_bytes(at: &Path) -> io::Result<u64> {
     Ok((st.f_blocks - st.f_bfree) as u64 * st.f_frsize as u64)
 }
 
+/// Folders a file system or a computer creates by itself: not the owner's files.
+const SYSTEM_DIRS: &[&str] = &[
+    "System Volume Information",
+    "$RECYCLE.BIN",
+    "lost+found",
+    ".Spotlight-V100",
+    ".fseventsd",
+    ".Trashes",
+    ".TemporaryItems",
+];
+
+/// Total size of the files on a disk, ignoring system folders and Mac `._*` /
+/// `.DS_Store` files. Free-space figures can't tell an empty disk: a fresh file
+/// system already uses some space for itself. Stops counting after `max_entries`
+/// entries (very large disks are clearly "not empty").
+pub fn content_bytes(root: &Path, max_entries: usize) -> u64 {
+    fn walk(p: &Path, top: bool, left: &mut usize) -> u64 {
+        let Ok(rd) = fs::read_dir(p) else { return 0 };
+        let mut sum = 0;
+        for e in rd.flatten() {
+            if *left == 0 {
+                break;
+            }
+            *left -= 1;
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if (top && SYSTEM_DIRS.contains(&name.as_ref())) || name.starts_with("._") || name == ".DS_Store" {
+                continue;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() => sum += walk(&e.path(), false, left),
+                Ok(t) if t.is_file() => sum += e.metadata().map(|m| m.len()).unwrap_or(0),
+                _ => {}
+            }
+        }
+        sum
+    }
+    let mut left = max_entries;
+    walk(root, true, &mut left)
+}
+
 /// Total size of the files under `DCIM/` (camera files), if any.
 pub fn camera_bytes(root: &Path) -> u64 {
     fn walk(p: &Path) -> u64 {

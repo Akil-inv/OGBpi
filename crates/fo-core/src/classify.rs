@@ -16,6 +16,7 @@ pub struct Facts {
     /// The card ID is in the registry.
     pub known_card: bool,
     pub size: u64,
+    /// Bytes of files on the disk (not free-space figures).
     pub used: u64,
     /// Bytes of files under DCIM/.
     pub camera_bytes: u64,

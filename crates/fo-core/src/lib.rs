@@ -4,8 +4,11 @@
 //! - `disk`: probe, read-only lock, mount.
 //! - `identity`: card IDs, vault marker, boot-card registry.
 //! - `classify` / `question`: vault or camera card, and asking the user.
+//! - `config`: the setup file. `core`: the service state (vault, cards, queue, runs).
 
 pub mod classify;
+pub mod config;
+pub mod core;
 pub mod disk;
 pub mod engine;
 pub mod fsutil;

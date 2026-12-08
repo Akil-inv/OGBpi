@@ -78,6 +78,7 @@ impl Rig {
             session_name: format!("2026-12-20_06{:02}_NIKON-Z8_1A2B3C4D", self.runs),
             started_at: "2026-12-20 06:14 IST".into(),
             reserve_bytes: 0,
+            stop: Default::default(),
             faults,
         }
     }
