@@ -443,6 +443,45 @@ and which vaults hold its folder.
 | Vault pulled | Red. When the vault returns it is re-adopted and the card retried |
 | Power cut | Next run: leftover `.fo-part` files are removed (the only removal on the vault), a torn last line in `verified.txt` is ignored, and those files are copied again |
 
+### Re-verify
+Two kinds, both read-only comparisons with the hashes recorded at backup.
+Nothing is copied unless a vault copy turns out to be damaged.
+
+**1. Re-verify card (manual: RE-VERIFY button, card inserted, via `fo-ctl reverify`)**
+- Runs like a backup: same queue, card locked read-only, background work frozen,
+  amber **RE-VERIFYING** with progress by bytes.
+- Card and vault are read at the same time (separate USB buses; vault read
+  bypasses the cache). Each file is compared three ways: card, vault, recorded hash.
+
+| Card vs record | Vault vs record | Meaning | Result |
+|---|---|---|---|
+| match | match | All good | Green **RE-VERIFIED** |
+| differs | match | Card degrading; vault copy good | Amber card-health alert; still safe to format |
+| match | differs | Vault copy damaged | Red. Good version copied from the card into a **new session**; bad copy recorded in `.offload/damaged.json`, never deleted |
+| differs | differs | Both differ | Red; on the card's recon list |
+
+- New files on the card are not part of re-verify: "New files on card: run backup".
+- Files deleted in the camera: info only.
+- Pulled mid-way: stops, nothing changes, logged as "incomplete".
+- A failed re-verify revokes "safe to format" for that card.
+
+**2. Vault health check (automatic, overnight)**
+- **Trigger (option A):** runs when the rig is left on inside the overnight window
+  (`VAULT_CHECK_WINDOW`, default 22:00–06:00, a setting). Charging the bank
+  overnight is the owner's choice; the rig does not detect it. (A later option:
+  run only when a wall supply is detected, if that proves reliable.)
+- Reads the vault only, low priority, comparing every copy with its session's manifest.
+- **Resumable:** last-checked time kept per file; least recently checked first,
+  so a full vault can be covered over several nights.
+- **Stops** at the end of the window, on an undervoltage flag, or when the CPU is
+  hot; **pauses at once** if a card is inserted.
+- **Powers off when done** (saves the bank).
+- Results: amber/red alert on screen at the next start, `health.html`, and each
+  session's `.offload/`. A damaged copy goes on its card's recon list
+  ("Re-insert card X"); the good copy then goes into a new session, the bad one is
+  recorded, never deleted.
+- Estimate: about 45–60 min and ~6 Wh per 1 TB (to be measured).
+
 ### Vault layout
 ```
 VAULT/
