@@ -65,12 +65,7 @@ impl T {
     fn new() -> T {
         let tmp = tempfile::tempdir().unwrap();
         let ops = Arc::new(FakeDisks::default());
-        let paths = Paths {
-            data_dir: tmp.path().join("data"),
-            mount_base: tmp.path().join("mnt"),
-            status_file: tmp.path().join("run/status.json"),
-            rfkill_dir: tmp.path().join("rfkill"),
-        };
+        let paths = Paths::under(tmp.path());
         let cfg = Config::parse("users = [\"Akilan\", \"Son\"]\n[settings]\nvault_reserve_gb = 1").unwrap();
         let core = Core::new(ops.clone(), paths, cfg);
         T { tmp, ops, core }
@@ -250,12 +245,7 @@ fn vault_full_is_red_and_writes_nothing() {
     // A reserve bigger than any disk.
     let _ = t.core.shutdown(false);
     let t2 = T::new();
-    let paths = Paths {
-        data_dir: t2.tmp.path().join("data"),
-        mount_base: t2.tmp.path().join("mnt"),
-        status_file: t2.tmp.path().join("run/status.json"),
-        rfkill_dir: t2.tmp.path().join("rfkill"),
-    };
+    let paths = Paths::under(t2.tmp.path());
     let cfg = Config::parse("[settings]\nvault_reserve_gb = 500").unwrap();
     let core = Core::new(t2.ops.clone(), paths, cfg);
     let v = t2.disk("sda1", "AAAA-0001", 1000 * GB);
@@ -381,4 +371,210 @@ fn health_report_goes_to_status_and_vault_logs() {
     assert!(fs::read_to_string(logs.join("health.log"))
         .unwrap()
         .contains("OK again"));
+}
+
+/// Vault + one backed-up card, returns (test, card dev, session folder).
+fn backed_up(n: u8) -> (T, PathBuf, PathBuf) {
+    let t = T::new();
+    let v = t.disk("sda1", "AAAA-0001", 1000 * GB);
+    t.core.disk_added(&v).unwrap();
+    t.core.answer(t.question_id(), Kind::Vault, true).unwrap();
+    let c = t.disk("sdb1", "1A2B-3C4D", 64 * GB);
+    t.shoot("sdb1", n);
+    t.core.disk_added(&c).unwrap();
+    t.core.wait_idle();
+    let s = t.status();
+    assert_eq!(s["last"][0]["verdict"], "Green");
+    let session = t
+        .root("sda1")
+        .join(s["last"][0]["outcome"]["session"].as_str().unwrap());
+    (t, c, session)
+}
+
+#[test]
+fn reverify_green_and_history_written() {
+    let (t, _c, _) = backed_up(3);
+    t.core.reverify("").unwrap();
+    t.core.wait_idle();
+    let s = t.status();
+    assert_eq!(s["last"][0]["kind"], "reverify");
+    assert_eq!(s["last"][0]["verdict"], "Green");
+    assert_eq!(s["last"][0]["reverify"]["result"], "reverified");
+    assert_eq!(s["last"][0]["reverify"]["matched"], 3);
+    assert_eq!(s["history"][0]["result"], "reverified");
+    assert_eq!(s["history"][1]["result"], "verified");
+    let tsv = fs::read_to_string(t.root("sda1").join("_logs/history.tsv")).unwrap();
+    assert_eq!(tsv.lines().count(), 3, "header + backup + re-verify");
+    assert!(fs::read_dir(t.root("sda1").join("_logs/runs")).unwrap().count() >= 2);
+    // Boot card history survives a restart.
+    let core2 = Core::new(t.ops.clone(), Paths::under(t.tmp.path()), Config::default());
+    assert_eq!(core2.status()["history"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn reverify_damaged_vault_copy_is_recorded_and_copied_again() {
+    let (t, _c, session) = backed_up(3);
+    let f = session.join("DCIM/100NCZ_8/DSC_0001.NEF");
+    let mut b = fs::read(&f).unwrap();
+    b[100] ^= 0xff;
+    fs::write(&f, &b).unwrap();
+    t.core.reverify("").unwrap();
+    t.core.wait_idle();
+    let s = t.status();
+    // Newest first: the automatic backup that copied the good version, then the red re-verify.
+    assert_eq!(s["last"][1]["kind"], "reverify");
+    assert_eq!(s["last"][1]["verdict"], "Red");
+    assert_eq!(
+        s["last"][1]["reverify"]["vault_differs"][0],
+        "DCIM/100NCZ_8/DSC_0001.NEF"
+    );
+    assert_eq!(s["last"][0]["kind"], "backup");
+    assert_eq!(s["last"][0]["verdict"], "Green");
+    assert_eq!(s["last"][0]["outcome"]["copied"], 1);
+    // The damaged copy is kept and recorded, never deleted.
+    assert!(f.exists());
+    assert!(fs::read_to_string(session.join(".offload/damaged.jsonl"))
+        .unwrap()
+        .contains("DSC_0001.NEF"));
+    // A second re-verify now checks the new copy: green.
+    t.core.reverify("").unwrap();
+    t.core.wait_idle();
+    assert_eq!(t.status()["last"][0]["verdict"], "Green");
+}
+
+#[test]
+fn reverify_card_differs_is_amber_new_files_say_run_backup() {
+    let (t, _c, _) = backed_up(2);
+    // The card's copy changes but keeps size and time (a degrading card).
+    let p = t.root("sdb1").join("DCIM/100NCZ_8/DSC_0000.NEF");
+    let m = fs::metadata(&p).unwrap().modified().unwrap();
+    let mut b = fs::read(&p).unwrap();
+    b[10] ^= 1;
+    fs::write(&p, &b).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(m)
+        .unwrap();
+    t.core.reverify("").unwrap();
+    t.core.wait_idle();
+    let s = t.status();
+    assert_eq!(s["last"][0]["reverify"]["result"], "card_degrading");
+    assert_eq!(
+        s["last"][0]["verdict"], "Green",
+        "vault copies good: still safe to format"
+    );
+    assert!(s["alerts"].as_array().unwrap().iter().any(|a| a["level"] == "amber"));
+
+    t.shoot("sdb1", 3); // one new file (DSC_0002)
+    t.core.reverify("").unwrap();
+    t.core.wait_idle();
+    let s = t.status();
+    assert_eq!(s["last"][0]["reverify"]["result"], "new_files");
+    assert!(s["last"][0]["verdict"].is_null());
+}
+
+#[test]
+fn owner_picked_during_copy_ends_up_in_session_txt() {
+    let t = T::new();
+    let v = t.disk("sda1", "AAAA-0001", 1000 * GB);
+    t.core.disk_added(&v).unwrap();
+    t.core.answer(t.question_id(), Kind::Vault, true).unwrap();
+    // Slow the copy so the owner is set while it runs.
+    let core = t.core.clone();
+    *t.core.faults.lock().unwrap() = fo_core::engine::Faults {
+        on_card_read: Some(Arc::new(move |_p: &str, off: u64| {
+            if off == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            let _ = &core;
+            Ok(())
+        })),
+        before_verify: None,
+    };
+    let c = t.disk("sdb1", "1A2B-3C4D", 64 * GB);
+    t.shoot("sdb1", 5);
+    t.core.disk_added(&c).unwrap();
+    let mut session = None;
+    for _ in 0..200 {
+        if let Some(s) = t.status()["run"]["session"].as_str() {
+            session = Some(s.to_string());
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let session = session.expect("session known while copying");
+    let name = session.trim_start_matches("DUMPS/");
+    t.core.set_owner(name, "Son").unwrap();
+    t.core.wait_idle();
+    let txt = fs::read_to_string(t.root("sda1").join(&session).join("SESSION.txt")).unwrap();
+    assert!(txt.contains("Owner:     Son"), "{txt}");
+}
+
+#[test]
+fn vault_check_finds_damage_and_marks_the_card() {
+    let (t, _c, session) = backed_up(3);
+    let vault = t.root("sda1");
+    let now = || fo_core::core::now();
+    let r = fo_core::vaultcheck::run(&vault, &|| None, &now).unwrap();
+    assert_eq!((r.files_total, r.ok, r.complete), (3, 3, true));
+    let f = session.join("DCIM/100NCZ_8/DSC_0002.NEF");
+    let mut b = fs::read(&f).unwrap();
+    b[0] ^= 1;
+    fs::write(&f, &b).unwrap();
+    let r = fo_core::vaultcheck::run(&vault, &|| None, &now).unwrap();
+    assert_eq!(r.damaged.len(), 1);
+    let recon = fs::read_to_string(
+        vault
+            .join(".ogbpi/cards")
+            .read_dir()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join("recon.json"),
+    )
+    .unwrap();
+    assert!(recon.contains("DSC_0002.NEF") && recon.contains("overnight"));
+    // Reported once, not every night.
+    let r = fo_core::vaultcheck::run(&vault, &|| None, &now).unwrap();
+    assert!(r.damaged.is_empty());
+    // Stopping is honoured (resumable).
+    let r = fo_core::vaultcheck::run(&vault, &|| Some("paused for a card".into()), &now).unwrap();
+    assert_eq!(r.checked, 0);
+    assert_eq!(r.stopped.as_deref(), Some("paused for a card"));
+}
+
+#[test]
+fn config_apply_checks_and_keeps_the_old_file() {
+    let t = T::new();
+    assert!(t.core.config_apply("users = []").is_err(), "invalid: refused");
+    fs::create_dir_all(t.tmp.path().join("data")).unwrap();
+    fs::write(t.tmp.path().join("data/ogbpi.toml"), "users = [\"Owner\"]\n").unwrap();
+    t.core
+        .config_apply("users = [\"Akilan\", \"Son\", \"Brother\"]\n[settings]\nidle_shutdown_min = 30\n")
+        .unwrap();
+    assert_eq!(t.status()["users"].as_array().unwrap().len(), 3);
+    assert_eq!(t.status()["settings"]["idle_shutdown_min"], 30);
+    let kept = fs::read_dir(t.tmp.path().join("data"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("ogbpi.toml."))
+        .count();
+    assert_eq!(kept, 1);
+    assert_eq!(t.core.config_schema()["settings"][2]["current"], 30);
+}
+
+#[test]
+fn amber_alerts_dismiss_red_stay() {
+    let t = T::new();
+    radio(&t, "rfkill0");
+    let s = t.tmp.path().join("rfkill/rfkill0/soft");
+    fs::remove_file(&s).unwrap();
+    fs::create_dir(&s).unwrap();
+    t.core.flight(true).unwrap();
+    let id = t.status()["alerts"][0]["id"].as_u64().unwrap();
+    assert!(t.core.dismiss(id).is_err());
 }

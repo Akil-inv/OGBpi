@@ -53,7 +53,12 @@ impl Gate {
         let caller = self.caller_of(uid);
         let cmd = req["cmd"].as_str().unwrap_or("");
         // A person did something: restart the idle timer. (Status polls don't count.)
-        if caller != Caller::Other && matches!(cmd, "answer" | "set-owner" | "flight" | "activity") {
+        if caller != Caller::Other
+            && matches!(
+                cmd,
+                "answer" | "set-owner" | "flight" | "activity" | "reverify" | "dismiss"
+            )
+        {
             self.core.touch();
         }
         let r = if req["v"].as_u64() != Some(PROTOCOL as u64) {
@@ -112,6 +117,10 @@ impl Gate {
             },
             "flight-restore" => Ok(self.core.flight_restore()),
             "activity" => Ok(json!({"ok": true})),
+            "reverify" => self.core.reverify(req["dev"].as_str().unwrap_or("")),
+            "dismiss" => self.core.dismiss(req["id"].as_u64().ok_or("missing id")?),
+            "config-schema" => Ok(self.core.config_schema()),
+            "config-apply" => self.core.config_apply(&s("text")?),
             "health-report" => self.core.health_report(&req["report"]),
             "shutdown" => {
                 let force = req["force"].as_bool().unwrap_or(false);
@@ -137,7 +146,10 @@ pub fn allowed(c: Caller, cmd: &str) -> bool {
     match cmd {
         "status" => true,
         "disk-added" | "disk-removed" => c == Caller::Root,
-        "answer" | "set-owner" | "shutdown" | "flight" | "activity" => matches!(c, Caller::Root | Caller::Screen),
+        "config-schema" => true,
+        "answer" | "set-owner" | "shutdown" | "flight" | "activity" | "reverify" | "dismiss" | "config-apply" => {
+            matches!(c, Caller::Root | Caller::Screen)
+        }
         // flight-restore (boot unit) and health-report (fo-health): root only.
         _ => c == Caller::Root,
     }

@@ -7,6 +7,10 @@
 //!   fo-ctl flight on|off                          radios off (on) / on (off), confirmed
 //!   fo-ctl flight restore                         apply the saved setting (root only)
 //!   fo-ctl activity                               a touch on the screen: restart the idle timer
+//!   fo-ctl reverify [<device>]                    re-verify the inserted card
+//!   fo-ctl dismiss <alert-id>                     dismiss an amber alert
+//!   fo-ctl config schema                          settings, allowed values, current values
+//!   fo-ctl config apply <file>                    check and replace ogbpi.toml (old one kept)
 //!   fo-ctl disk added|removed <device>          (udev, root only)
 //!
 //! Prints the core's JSON reply. Exit codes: 0 done, 1 refused, 2 usage,
@@ -20,7 +24,8 @@ use serde_json::{json, Value};
 fn usage() -> ! {
     eprintln!(
         "usage: fo-ctl status | answer <id> camera|vault [--confirm] | set-owner <session> <user> \
-         | shutdown [--force] | flight on|off|restore | activity | disk added|removed <device>"
+         | shutdown [--force] | flight on|off|restore | activity | reverify [<device>] | dismiss <id> \
+         | config schema | config apply <file> | disk added|removed <device>"
     );
     std::process::exit(2)
 }
@@ -39,6 +44,17 @@ fn main() {
         ["flight", "restore"] => json!({"cmd": "flight-restore"}),
         ["flight", mode @ ("on" | "off")] => json!({"cmd": "flight", "mode": mode}),
         ["activity"] => json!({"cmd": "activity"}),
+        ["reverify"] => json!({"cmd": "reverify"}),
+        ["reverify", dev] => json!({"cmd": "reverify", "dev": dev}),
+        ["dismiss", id] => json!({"cmd": "dismiss", "id": id.parse::<u64>().unwrap_or_else(|_| usage())}),
+        ["config", "schema"] => json!({"cmd": "config-schema"}),
+        ["config", "apply", file] => {
+            let text = std::fs::read_to_string(file).unwrap_or_else(|e| {
+                eprintln!("fo-ctl: {file}: {e}");
+                std::process::exit(2)
+            });
+            json!({"cmd": "config-apply", "text": text})
+        }
         ["disk", "added", dev] => json!({"cmd": "disk-added", "dev": dev}),
         ["disk", "removed", dev] => json!({"cmd": "disk-removed", "dev": dev}),
         _ => usage(),

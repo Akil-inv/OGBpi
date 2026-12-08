@@ -132,11 +132,27 @@ pub fn mount(dev: &Path, at: &Path, fs_type: &str, mode: MountMode) -> io::Resul
     if mode == MountMode::ReadOnly {
         flags |= libc::MS_RDONLY;
     }
-    let r = unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), ty.as_ptr(), flags, std::ptr::null()) };
+    // FAT/exFAT have no owners: root owns, the screen's group (`ogbpi`) may read.
+    let data = match fs_type {
+        "exfat" | "vfat" => {
+            let gid = group_id("ogbpi").unwrap_or(0);
+            let extra = if fs_type == "vfat" { ",utf8" } else { "" };
+            Some(CString::new(format!("uid=0,gid={gid},fmask=0027,dmask=0027{extra}"))?)
+        }
+        _ => None,
+    };
+    let dp = data.as_ref().map(|d| d.as_ptr().cast()).unwrap_or(std::ptr::null());
+    let r = unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), ty.as_ptr(), flags, dp) };
     if r != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+fn group_id(name: &str) -> Option<u32> {
+    let c = CString::new(name).ok()?;
+    let g = unsafe { libc::getgrnam(c.as_ptr()) };
+    (!g.is_null()).then(|| unsafe { (*g).gr_gid })
 }
 
 /// Switch a mounted vault to read-only (used when unmounting hangs at shutdown,

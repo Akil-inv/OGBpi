@@ -4,7 +4,7 @@
 //! and actions from the screen (through `fo-ctl`). Every change is published to
 //! `status.json` for the screen and `fo-health`.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,6 +23,9 @@ use crate::flight;
 use crate::fsutil;
 use crate::identity::{self, Registry, VaultMarker};
 use crate::question::Questions;
+use crate::reverify::{self, ReverifyJob, ReverifyOutcome, ReverifyResult};
+use crate::sysinfo::{self, Led, LedPath};
+use crate::vaultcheck::{self, CheckOutcome};
 
 pub const STATUS_VERSION: u32 = 1;
 
@@ -74,6 +77,12 @@ pub struct Paths {
     pub status_file: PathBuf,
     /// Radio switches (`/sys/class/rfkill`).
     pub rfkill_dir: PathBuf,
+    /// The setup file (`ogbpi.toml`), replaced by `config apply`.
+    pub config_file: PathBuf,
+    /// The green LED, if any.
+    pub led: Option<PathBuf>,
+    /// Act on the real system (CPU governor, freezing background programs). Off in tests.
+    pub hw: bool,
 }
 
 impl Paths {
@@ -84,6 +93,21 @@ impl Paths {
             mount_base: run_dir.join("mnt"),
             status_file: run_dir.join("status.json"),
             rfkill_dir: PathBuf::from(crate::flight::SYSFS),
+            config_file: data_dir.join("ogbpi.toml"),
+            led: LedPath::find().0,
+            hw: true,
+        }
+    }
+    /// For tests: everything under one folder, no hardware.
+    pub fn under(dir: &Path) -> Paths {
+        Paths {
+            data_dir: dir.join("data"),
+            mount_base: dir.join("mnt"),
+            status_file: dir.join("run/status.json"),
+            rfkill_dir: dir.join("rfkill"),
+            config_file: dir.join("data/ogbpi.toml"),
+            led: None,
+            hw: false,
         }
     }
     fn heartbeats(&self) -> PathBuf {
@@ -93,6 +117,7 @@ impl Paths {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Alert {
+    pub id: u64,
     pub level: &'static str,
     pub text: String,
     pub at: u64,
@@ -132,6 +157,12 @@ struct VaultSlot {
 
 #[derive(Debug, Clone, Serialize, Default)]
 struct RunView {
+    /// "backup" or "reverify".
+    kind: &'static str,
+    /// Session folder (backup), once known.
+    session: Option<String>,
+    started: u64,
+    card_usb_mbps: Option<u32>,
     dev: String,
     card_id: String,
     label: String,
@@ -156,6 +187,9 @@ struct LastRun {
     refused: Option<String>,
     outcome: Option<Outcome>,
     finished_at: u64,
+    #[serde(default)]
+    kind: &'static str,
+    reverify: Option<ReverifyOutcome>,
 }
 
 struct Pending {
@@ -185,6 +219,22 @@ struct State {
     health: Value,
     /// Health events waiting for a vault to be written to `_logs/health.log`.
     health_backlog: Vec<String>,
+    next_alert: u64,
+    /// Cards asked to be re-verified (their next queue turn is a re-verify).
+    reverify: BTreeSet<String>,
+    system: sysinfo::System,
+    history: VecDeque<Value>,
+    vault_check: Option<VaultCheckView>,
+    throttled_at_start: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+struct VaultCheckView {
+    running: bool,
+    last: Option<CheckOutcome>,
+    /// Stop flag of the running check.
+    #[serde(skip)]
+    stop: Arc<AtomicBool>,
 }
 
 pub struct Core {
@@ -195,6 +245,9 @@ pub struct Core {
     cfg: Mutex<Config>,
     /// Test hooks passed to every backup run.
     pub faults: Mutex<Faults>,
+    led: LedPath,
+    /// Powers the rig off (set by fo-core; the overnight check uses it when done).
+    pub power_off: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 pub fn now() -> u64 {
@@ -233,6 +286,7 @@ fn dev_name(dev: &str) -> String {
 
 impl Core {
     pub fn new(ops: Arc<dyn DiskOps>, paths: Paths, cfg: Config) -> Arc<Core> {
+        let paths_led = paths.led.clone();
         let core = Arc::new(Core {
             st: Mutex::new(State::default()),
             idle: Condvar::new(),
@@ -240,8 +294,22 @@ impl Core {
             paths,
             cfg: Mutex::new(cfg),
             faults: Mutex::new(Faults::default()),
+            led: LedPath(paths_led),
+            power_off: Mutex::new(None),
         });
-        core.publish(&mut core.st.lock().unwrap(), true);
+        {
+            let mut st = core.st.lock().unwrap();
+            st.history = load_history(&core.paths.data_dir);
+            let last = fs::read(core.paths.data_dir.join(VAULTCHECK_LAST))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok());
+            st.vault_check = Some(VaultCheckView {
+                last,
+                ..Default::default()
+            });
+            core.publish(&mut st, true);
+        }
+        core.led.set(Led::Idle);
         core
     }
 
@@ -250,7 +318,10 @@ impl Core {
     }
 
     fn alert(st: &mut State, level: &'static str, text: impl Into<String>) {
+        st.next_alert += 1;
+        let id = st.next_alert;
         st.alerts.push(Alert {
+            id,
             level,
             text: text.into(),
             at: now(),
@@ -524,7 +595,10 @@ impl Core {
         }
         let line = json!({"owner": user, "at": now()}).to_string();
         fsutil::append_line_durable(&dir.join(".offload").join("owner.jsonl"), &line).map_err(|e| e.to_string())?;
-        let txt = fs::read_to_string(dir.join("SESSION.txt")).map_err(|e| e.to_string())?;
+        // During the copy SESSION.txt is not written yet: the engine reads owner.jsonl at the end.
+        let Ok(txt) = fs::read_to_string(dir.join("SESSION.txt")) else {
+            return Ok(json!({"ok": true}));
+        };
         let new: String = txt
             .lines()
             .map(|l| {
@@ -554,6 +628,9 @@ impl Core {
         }
         st.stopping = true;
         st.stop_flag.store(true, Ordering::SeqCst);
+        if let Some(vc) = st.vault_check.as_ref() {
+            vc.stop.store(true, Ordering::SeqCst);
+        }
         st.queue.clear();
         // Wait for the run to stop cleanly.
         while st.run.is_some() {
@@ -573,6 +650,7 @@ impl Core {
             }
         }
         self.publish(&mut st, true);
+        self.led.set(Led::Shutdown);
         Ok(json!({"ok": true, "vault_closed": vault_ok}))
     }
 
@@ -589,6 +667,16 @@ impl Core {
         let Some(card) = st.cards.get_mut(&dev) else { return };
         card.state = CardState::Running;
         let card = card.clone();
+        // The overnight check gives way to the card.
+        if let Some(vc) = st.vault_check.as_ref() {
+            vc.stop.store(true, Ordering::SeqCst);
+        }
+        st.throttled_at_start = if self.paths.hw { sysinfo::get_throttled() } else { None };
+        self.run_starts();
+        if st.reverify.remove(&dev) {
+            drop(st);
+            return self.start_reverify(dev, card, vault);
+        }
         let t = now();
         let (date, hm, shown) = local_time(t);
         let session_name = format!(
@@ -599,6 +687,9 @@ impl Core {
         let stop = Arc::new(AtomicBool::new(false));
         st.stop_flag = stop.clone();
         st.run = Some(RunView {
+            kind: "backup",
+            started: t,
+            card_usb_mbps: self.usb_speed(&dev),
             dev: dev.clone(),
             card_id: card.card_id.clone(),
             label: card.label.clone(),
@@ -652,7 +743,13 @@ impl Core {
                 Event::Verified { .. } => r.verified_files += 1,
                 Event::Recopy { .. } => r.recopies += 1,
                 Event::Failed { card_path, .. } => r.failed.push(card_path),
-                Event::CardDone => r.phase = "card_done",
+                Event::CardDone => {
+                    if r.kind == "backup" {
+                        r.phase = "card_done";
+                        self.led.set(Led::CardDone);
+                    }
+                }
+                Event::Session { rel } => r.session = Some(rel),
             }
         }
         self.publish(&mut st, force);
@@ -668,6 +765,8 @@ impl Core {
             refused: None,
             outcome: None,
             finished_at: t,
+            kind: "backup",
+            reverify: None,
         };
         match r {
             Ok(o) => {
@@ -697,11 +796,21 @@ impl Core {
             }
         }
         log_line(&self.paths.data_dir, &json!({"run": last}));
+        self.power_check(&mut st);
+        self.record_history(&mut st, &last, Some(&vault.root));
+        self.led.set(if last.verdict == Some(Verdict::Green) {
+            Led::Green
+        } else {
+            Led::Red
+        });
         st.last.insert(0, last);
         st.last.truncate(20);
         st.run = None;
         if let Some(c) = st.cards.get_mut(dev) {
             c.state = CardState::Done;
+        }
+        if st.queue.is_empty() {
+            self.run_ends();
         }
         self.publish(&mut st, true);
         self.idle.notify_all();
@@ -730,6 +839,7 @@ impl Core {
                 "dev": v.dev, "label": v.probe.label, "vault_id": v.marker.vault_id,
                 "size": v.probe.size, "free": free, "reserve": cfg.reserve_bytes(),
                 "usable": free.saturating_sub(cfg.reserve_bytes()),
+                "path": v.root, "fs_type": v.probe.fs_type,
             })
         });
         json!({
@@ -747,6 +857,10 @@ impl Core {
             "users": cfg.users,
             "flight": st.flight,
             "health": st.health,
+            "system": st.system,
+            "history": st.history,
+            "vault_check": st.vault_check,
+            "settings": cfg.settings,
         })
     }
 
@@ -810,7 +924,10 @@ impl Core {
     /// (a backup, a queue, a busy background program or an SSH session).
     pub fn idle_for(&self) -> Option<std::time::Duration> {
         let mut st = self.st.lock().unwrap();
-        let busy = st.run.is_some() || !st.queue.is_empty() || st.stopping;
+        let busy = st.run.is_some()
+            || !st.queue.is_empty()
+            || st.stopping
+            || st.vault_check.as_ref().is_some_and(|v| v.running);
         let busy = busy || busy_heartbeats(&self.paths.heartbeats()) || ssh_sessions() > 0;
         let t = st.last_active.get_or_insert_with(Instant::now);
         if busy {
@@ -939,6 +1056,508 @@ pub fn ssh_sessions() -> usize {
             (c.starts_with("sshd: ") || c.starts_with("sshd-session: ")) && c.contains('@')
         })
         .count()
+}
+
+const VAULTCHECK_LAST: &str = "vaultcheck-last.json";
+const HISTORY: &str = "history.jsonl";
+
+impl Core {
+    // ---- run helpers --------------------------------------------------------------------
+
+    fn run_starts(&self) {
+        self.led.set(Led::Running);
+        if self.paths.hw {
+            sysinfo::set_governor("performance");
+            // Background programs wait (full speed for the card).
+            let _ = std::process::Command::new("systemctl")
+                .args(["freeze", "fo-checks.service"])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+
+    fn run_ends(&self) {
+        if self.paths.hw {
+            sysinfo::set_governor("ondemand");
+            let _ = std::process::Command::new("systemctl")
+                .args(["thaw", "fo-checks.service"])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+
+    fn usb_speed(&self, dev: &str) -> Option<u32> {
+        if self.paths.hw {
+            sysinfo::usb_speed(Path::new(dev))
+        } else {
+            None
+        }
+    }
+
+    /// A power dip during the run is a warning, never red.
+    fn power_check(&self, st: &mut State) {
+        if !self.paths.hw {
+            return;
+        }
+        let (Some(a), Some(b)) = (st.throttled_at_start, sysinfo::get_throttled()) else {
+            return;
+        };
+        let dip_now = b & 0x1 != 0;
+        let new_dip = b & 0x1_0000 != 0 && a & 0x1_0000 == 0;
+        if dip_now || new_dip {
+            Self::alert(
+                st,
+                "amber",
+                "Power dipped during the backup. Backup unaffected; use the 45 W charger",
+            );
+        }
+        if b & 0xC_000C != 0 && a & 0xC_0000 == 0 {
+            Self::alert(st, "amber", "The rig slowed down to cool during the backup");
+        }
+    }
+
+    /// One line per run: on the boot card (survives vault swaps, no file names) and on the vault.
+    fn record_history(&self, st: &mut State, last: &LastRun, vault: Option<&Path>) {
+        let o = last.outcome.as_ref();
+        let rv = last.reverify.as_ref();
+        let result = match (&last.verdict, rv) {
+            (_, Some(r)) => serde_json::to_value(r.result).unwrap_or_default(),
+            (Some(Verdict::Green), _) => json!("verified"),
+            (Some(Verdict::Red), _) if last.refused.is_some() => json!("refused"),
+            _ => json!("failed"),
+        };
+        let h = json!({
+            "at": last.finished_at,
+            "kind": last.kind,
+            "label": last.label,
+            "card_id": last.card_id,
+            "result": result,
+            "files": o.map(|o| o.files_on_card).or(rv.map(|r| r.checked)),
+            "copied": o.map(|o| o.copied),
+            "bytes": o.map(|o| o.copied_bytes).or(rv.map(|r| r.bytes)),
+            "failed": o.map(|o| o.failed.len() + o.recon_left).unwrap_or(0),
+            "session": o.and_then(|o| o.session.clone()),
+            "note": last.refused,
+        });
+        let _ = fsutil::append_line_durable(&self.paths.data_dir.join(HISTORY), &h.to_string());
+        if let Some(v) = vault {
+            let logs = v.join("_logs");
+            let tsv = logs.join("history.tsv");
+            let new = !tsv.exists();
+            if fsutil::create_dir_all_durable(&logs.join("runs")).is_ok() {
+                if new {
+                    let _ = fsutil::append_line_durable(
+                        &tsv,
+                        "time\tkind\tcard\tcard_id\tresult\tfiles\tcopied\tbytes\tfailed\tsession",
+                    );
+                }
+                let (d, hm, _) = local_time(last.finished_at);
+                let cell = |v: &Value| match v {
+                    Value::Null => String::new(),
+                    Value::String(s) => ledger_esc(s),
+                    o => o.to_string(),
+                };
+                let line = [
+                    format!("{d} {hm}"),
+                    last.kind.to_string(),
+                    ledger_esc(&last.label),
+                    last.card_id.clone(),
+                    cell(&h["result"]),
+                    cell(&h["files"]),
+                    cell(&h["copied"]),
+                    cell(&h["bytes"]),
+                    cell(&h["failed"]),
+                    cell(&h["session"]),
+                ]
+                .join("\t");
+                let _ = fsutil::append_line_durable(&tsv, &line);
+                let name = format!("{d}_{hm}_{}_{}.json", last.kind, identity::safe(&last.label));
+                if let Ok(data) = serde_json::to_vec_pretty(last) {
+                    let _ = fsutil::atomic_write(&logs.join("runs").join(name), &data);
+                }
+            }
+        }
+        st.history.push_front(h);
+        st.history.truncate(200);
+    }
+
+    // ---- re-verify ----------------------------------------------------------------------
+
+    /// Queue a re-verify of an inserted card (`fo-ctl reverify <dev>`). Nothing else may be running.
+    pub fn reverify(self: &Arc<Self>, dev: &str) -> Result<Value, String> {
+        let mut st = self.st.lock().unwrap();
+        let dev = match dev {
+            "" => {
+                let mut c = st.cards.keys().cloned();
+                match (c.next(), c.next()) {
+                    (Some(d), None) => d,
+                    (None, _) => return Err("no card inserted".into()),
+                    _ => return Err("several cards in: name the card".into()),
+                }
+            }
+            d => d.to_string(),
+        };
+        if !st.cards.contains_key(&dev) {
+            return Err("that card is not inserted".into());
+        }
+        if st.vault.is_none() {
+            return Err("no vault connected".into());
+        }
+        if st.run.is_some() || !st.queue.is_empty() {
+            return Err("busy: wait for the current run to finish".into());
+        }
+        st.reverify.insert(dev.clone());
+        st.queue.push_back(dev);
+        drop(st);
+        self.kick();
+        Ok(json!({"ok": true}))
+    }
+
+    fn start_reverify(self: &Arc<Self>, dev: String, card: CardSlot, vault: VaultSlot) {
+        let mut st = self.st.lock().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        st.stop_flag = stop.clone();
+        st.run = Some(RunView {
+            kind: "reverify",
+            started: now(),
+            card_usb_mbps: self.usb_speed(&dev),
+            dev: dev.clone(),
+            card_id: card.card_id.clone(),
+            label: card.label.clone(),
+            phase: "reverifying",
+            ..Default::default()
+        });
+        self.publish(&mut st, true);
+        drop(st);
+        let job = ReverifyJob {
+            card_root: card.root.clone(),
+            vault_root: vault.root.clone(),
+            card_id: card.card_id.clone(),
+            stop,
+        };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let r = reverify::reverify(&job, &|e| me.on_event(e));
+            me.finish_reverify(&dev, &card, &vault, r);
+        });
+    }
+
+    fn finish_reverify(
+        self: &Arc<Self>,
+        dev: &str,
+        card: &CardSlot,
+        vault: &VaultSlot,
+        r: Result<ReverifyOutcome, RunError>,
+    ) {
+        let mut st = self.st.lock().unwrap();
+        let mut last = LastRun {
+            card_id: card.card_id.clone(),
+            label: card.label.clone(),
+            verdict: None,
+            refused: None,
+            outcome: None,
+            finished_at: now(),
+            kind: "reverify",
+            reverify: None,
+        };
+        let mut backup_next = false;
+        match r {
+            Ok(o) => {
+                match o.result {
+                    ReverifyResult::Reverified => last.verdict = Some(Verdict::Green),
+                    ReverifyResult::CardDegrading => {
+                        last.verdict = Some(Verdict::Green);
+                        Self::alert(
+                            &mut st,
+                            "amber",
+                            format!(
+                                "Card {}: {} file(s) read differently from the backup. Vault copies are good; \
+                                 the card may be failing",
+                                card.label,
+                                o.card_differs.len()
+                            ),
+                        );
+                    }
+                    ReverifyResult::NewFiles => {
+                        last.refused = Some(format!("{} new file(s) on the card: run a backup", o.new_on_card));
+                    }
+                    ReverifyResult::Failed => {
+                        last.verdict = Some(Verdict::Red);
+                        // Damaged copies are on the recon list: copy the good versions now.
+                        backup_next = !o.vault_differs.is_empty() || !o.unreadable.is_empty();
+                    }
+                    ReverifyResult::Incomplete => last.refused = Some("Re-verify incomplete: nothing changed".into()),
+                }
+                last.reverify = Some(o);
+            }
+            Err(e) => {
+                last.verdict = Some(Verdict::Red);
+                last.refused = Some(e.to_string());
+            }
+        }
+        log_line(&self.paths.data_dir, &json!({"reverify": last}));
+        self.record_history(&mut st, &last, Some(&vault.root));
+        self.led.set(match last.verdict {
+            Some(Verdict::Green) => Led::Green,
+            Some(Verdict::Red) => Led::Red,
+            None => Led::Idle,
+        });
+        st.last.insert(0, last);
+        st.last.truncate(20);
+        st.run = None;
+        if let Some(c) = st.cards.get_mut(dev) {
+            c.state = CardState::Done;
+            if backup_next {
+                c.state = CardState::Queued;
+                st.queue.push_back(dev.to_string());
+            }
+        }
+        if st.queue.is_empty() {
+            self.run_ends();
+        }
+        self.publish(&mut st, true);
+        self.idle.notify_all();
+        drop(st);
+        self.kick();
+    }
+
+    // ---- alerts -------------------------------------------------------------------------
+
+    /// Dismiss an amber alert. Red alerts stay until their cause is gone.
+    pub fn dismiss(&self, id: u64) -> Result<Value, String> {
+        let mut st = self.st.lock().unwrap();
+        let a = st.alerts.iter().find(|a| a.id == id).ok_or("no such alert")?;
+        if a.level == "red" {
+            return Err("red alerts can't be dismissed".into());
+        }
+        st.alerts.retain(|a| a.id != id);
+        self.publish(&mut st, true);
+        Ok(json!({"ok": true}))
+    }
+
+    // ---- system -------------------------------------------------------------------------
+
+    /// Read temperature, power flags and so on (every few seconds, from fo-core).
+    pub fn refresh_system(&self) {
+        let sys = sysinfo::read_system(&self.paths.data_dir);
+        let mut st = self.st.lock().unwrap();
+        let hot = sys.temp_c.is_some_and(|t| t >= 75.0);
+        let was_hot = st.system.temp_c.is_some_and(|t| t >= 75.0);
+        if hot && !was_hot {
+            Self::alert(
+                &mut st,
+                "amber",
+                "Rig is hot (75 °C): it slows down to cool. Shade it or let air reach the fan",
+            );
+        }
+        st.system = sys;
+        self.publish(&mut st, false);
+    }
+
+    // ---- overnight vault check ----------------------------------------------------------
+
+    /// Called every minute: start the check inside the window, once per night.
+    pub fn vault_check_tick(self: &Arc<Self>) {
+        let cfg = self.config();
+        let Some((a, b)) = crate::config::parse_window(&cfg.settings.vault_check_window) else {
+            return;
+        };
+        let (date, hm, _) = local_time(now());
+        let m = hm[..2].parse::<u32>().unwrap_or(0) * 60 + hm[2..].parse::<u32>().unwrap_or(0);
+        if !in_window(m, a, b) {
+            return;
+        }
+        let mut st = self.st.lock().unwrap();
+        let Some(vault) = st.vault.clone() else { return };
+        if st.run.is_some() || !st.queue.is_empty() || st.stopping {
+            return;
+        }
+        let vc = st.vault_check.get_or_insert_with(Default::default);
+        if vc.running {
+            return;
+        }
+        // Done tonight already (complete, or ran until the window closed)?
+        if let Some(last) = &vc.last {
+            let (ld, _, _) = local_time(last.started);
+            let same_night = ld == date || now().saturating_sub(last.started) < 20 * 3600;
+            if same_night && (last.complete || last.stopped.as_deref() == Some("window closed")) {
+                return;
+            }
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        vc.running = true;
+        vc.stop = stop.clone();
+        self.publish(&mut st, true);
+        drop(st);
+        let me = self.clone();
+        let hw = self.paths.hw;
+        std::thread::spawn(move || {
+            if hw {
+                sysinfo::background_priority();
+            }
+            let keep_going = || -> Option<String> {
+                if stop.load(Ordering::SeqCst) {
+                    return Some("paused for a card".into());
+                }
+                let (_, hm, _) = local_time(now());
+                let m = hm[..2].parse::<u32>().unwrap_or(0) * 60 + hm[2..].parse::<u32>().unwrap_or(0);
+                if !in_window(m, a, b) {
+                    return Some("window closed".into());
+                }
+                if hw {
+                    if let Some(t) = sysinfo::get_throttled() {
+                        if t & 0x1 != 0 {
+                            return Some("power low (undervoltage)".into());
+                        }
+                    }
+                    let temp = sysinfo::read_system(Path::new("/")).temp_c;
+                    if temp.is_some_and(|t| t >= 75.0) {
+                        return Some("too hot".into());
+                    }
+                }
+                None
+            };
+            let r = vaultcheck::run(&vault.root, &keep_going, &now);
+            me.finish_vault_check(&vault, r);
+        });
+    }
+
+    fn finish_vault_check(&self, vault: &VaultSlot, r: io::Result<CheckOutcome>) {
+        let mut st = self.st.lock().unwrap();
+        let out = match r {
+            Ok(o) => o,
+            Err(e) => {
+                Self::alert(&mut st, "amber", format!("Vault check could not run: {e}"));
+                if let Some(vc) = st.vault_check.as_mut() {
+                    vc.running = false;
+                }
+                self.publish(&mut st, true);
+                return;
+            }
+        };
+        if !out.damaged.is_empty() {
+            Self::alert(
+                &mut st,
+                "red",
+                format!(
+                    "Vault check: {} damaged copy(ies). The cards they came from are marked DO NOT FORMAT: \
+                     re-insert them to copy again",
+                    out.damaged.len()
+                ),
+            );
+        }
+        if !out.missing.is_empty() {
+            Self::alert(
+                &mut st,
+                "amber",
+                format!("Vault check: {} file(s) missing from their session", out.missing.len()),
+            );
+        }
+        let _ = fsutil::atomic_write(
+            &self.paths.data_dir.join(VAULTCHECK_LAST),
+            &serde_json::to_vec(&out).unwrap_or_default(),
+        );
+        let logs = vault.root.join("_logs");
+        if fsutil::create_dir_all_durable(&logs).is_ok() {
+            let _ = fsutil::append_line_durable(&logs.join("vaultcheck.log"), &json!(out).to_string());
+        }
+        log_line(&self.paths.data_dir, &json!({"vault_check": out}));
+        let done = out.complete && out.stopped.is_none();
+        if let Some(vc) = st.vault_check.as_mut() {
+            vc.running = false;
+            vc.last = Some(out);
+        }
+        self.publish(&mut st, true);
+        let idle = st.run.is_none() && st.queue.is_empty();
+        drop(st);
+        // Done: power off to save the bank (only if nothing else is going on).
+        if done && idle && crate::core::ssh_sessions() == 0 {
+            if let Some(off) = self.power_off.lock().unwrap().as_ref() {
+                off();
+            }
+        }
+    }
+
+    // ---- setup file ---------------------------------------------------------------------
+
+    /// The settings, their allowed values and current values (for the config page).
+    pub fn config_schema(&self) -> Value {
+        let c = self.config();
+        json!({
+            "users": {"type": "list", "item": "name", "max_len": 32, "current": c.users},
+            "settings": [
+                {"key": "vault_min_size_gb", "type": "int", "min": 1, "max": 100000, "unit": "GB",
+                 "help": "Disks at least this big are suggested as the vault", "current": c.settings.vault_min_size_gb},
+                {"key": "vault_reserve_gb", "type": "int", "min": 1, "max": 500, "unit": "GB",
+                 "help": "Space on the vault never written into", "current": c.settings.vault_reserve_gb},
+                {"key": "idle_shutdown_min", "type": "int", "min": 5, "max": 240, "unit": "min",
+                 "help": "Power off after this long idle", "current": c.settings.idle_shutdown_min},
+                {"key": "vault_check_window", "type": "window", "pattern": "HH:MM-HH:MM",
+                 "help": "When the overnight vault check runs", "current": c.settings.vault_check_window},
+            ],
+        })
+    }
+
+    /// Replace the setup file with `text` after checking it. The old one is kept.
+    pub fn config_apply(&self, text: &str) -> Result<Value, String> {
+        let cfg = Config::parse(text)?;
+        let f = &self.paths.config_file;
+        if let Ok(old) = fs::read(f) {
+            let keep = f.with_extension(format!("toml.{}", now()));
+            fsutil::atomic_write(&keep, &old).map_err(|e| e.to_string())?;
+            prune_old_configs(f, 10);
+        }
+        fsutil::atomic_write(f, text.as_bytes()).map_err(|e| e.to_string())?;
+        log_line(
+            &self.paths.data_dir,
+            &json!({"config_apply": cfg.settings, "users": cfg.users}),
+        );
+        *self.cfg.lock().unwrap() = cfg;
+        let mut st = self.st.lock().unwrap();
+        self.publish(&mut st, true);
+        Ok(json!({"ok": true, "applies": "from the next run"}))
+    }
+}
+
+fn in_window(m: u32, a: u32, b: u32) -> bool {
+    if a <= b {
+        (a..b).contains(&m)
+    } else {
+        m >= a || m < b
+    }
+}
+
+fn prune_old_configs(f: &Path, keep: usize) {
+    let (Some(dir), Some(name)) = (f.parent(), f.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.", name.to_string_lossy());
+    let mut old: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&prefix)))
+                .collect()
+        })
+        .unwrap_or_default();
+    old.sort();
+    while old.len() > keep {
+        // Boot card housekeeping: old setup files are rebuildable history, not photos.
+        let _ = fs::remove_file(old.remove(0));
+    }
+}
+
+fn ledger_esc(s: &str) -> String {
+    crate::ledger::esc(s)
+}
+
+fn load_history(data_dir: &Path) -> VecDeque<Value> {
+    let text = fs::read_to_string(data_dir.join(HISTORY)).unwrap_or_default();
+    text.lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .take(200)
+        .collect()
 }
 
 /// Append to the core's log on the boot card data partition.

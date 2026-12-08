@@ -90,6 +90,10 @@ pub enum Event {
         reason: String,
     },
     CardDone,
+    /// The session folder (relative to the vault) this run writes to.
+    Session {
+        rel: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -277,6 +281,9 @@ pub fn run(job: &Job, on: &(dyn Fn(Event) + Sync)) -> Result<Outcome, RunError> 
         let session_dir = vault.join(&session_rel);
         fsutil::create_dir_all_durable(&session_dir.join(".offload"))?;
         out.session = Some(session_rel.clone());
+        on(Event::Session {
+            rel: session_rel.clone(),
+        });
         pipeline(job, &plan, &session_rel, &mut ledger, &mut out, on)?;
         write_session_txt(job, &session_dir, &out)?;
     } else {
@@ -598,6 +605,17 @@ fn write_session_txt(job: &Job, session_dir: &Path, out: &Outcome) -> io::Result
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    // The owner may have been picked on screen during the copy.
+    let owner = fs::read_to_string(session_dir.join(".offload/owner.jsonl"))
+        .ok()
+        .and_then(|t| {
+            t.lines().rev().find_map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).ok()?["owner"]
+                    .as_str()
+                    .map(String::from)
+            })
+        })
+        .unwrap_or_else(|| "Unassigned".into());
     let status = if out.failed.is_empty() {
         "all copies verified"
     } else {
@@ -606,7 +624,7 @@ fn write_session_txt(job: &Job, session_dir: &Path, out: &Outcome) -> io::Result
     let text = format!(
         "OGBpi backup session\n\
          Session:   {session}\n\
-         Owner:     Unassigned\n\
+         Owner:     {owner}\n\
          Card:      {label} (ID {id})\n\
          Inserted:  {at}\n\
          Files:     {n} ({bytes} bytes)\n\

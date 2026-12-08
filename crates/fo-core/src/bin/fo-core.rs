@@ -64,6 +64,7 @@ fn main() {
         }
     };
     let mut paths = Paths::new(&data, &run);
+    paths.config_file = config_file.clone();
     if let Some(r) = arg(&args, "--rfkill") {
         paths.rfkill_dir = r.into();
     }
@@ -95,6 +96,27 @@ fn main() {
         screen_uid: uid_of(&screen_user),
         poweroff,
         log_dir: data,
+    });
+
+    // Power off hook for the overnight check when it is done.
+    let g3 = gate.clone();
+    *core.power_off.lock().unwrap() = Some(Box::new(move || {
+        eprintln!("fo-core: overnight vault check done: powering off");
+        let _ = g3.power_off();
+    }));
+
+    // System readings every 5 s; overnight check scheduling every minute.
+    let c4 = core.clone();
+    std::thread::spawn(move || {
+        let mut n = 0u64;
+        loop {
+            c4.refresh_system();
+            if n.is_multiple_of(12) {
+                c4.vault_check_tick();
+            }
+            n += 1;
+            std::thread::sleep(Duration::from_secs(5));
+        }
     });
 
     // Idle shutdown: checked every 30 s.
