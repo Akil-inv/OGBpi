@@ -317,6 +317,7 @@ and which vaults hold its folder.
 |---|---|
 | Files removed (moved to the NAS) | Drop their records and thumbnails. No alarm |
 | Files added that the rig never verified | Marked "not verified by rig". Never counted as backups |
+| Files a Mac writes on exFAT (`._*`, `.DS_Store`, `.Spotlight-V100`, `.fseventsd`, `.Trashes`) | Ignored. No alert |
 | A verified file whose size or time changed | **Integrity alert.** No longer "verified" until re-verified |
 
 ### Registry and thumbnails
@@ -377,6 +378,13 @@ and which vaults hold its folder.
 - **The session folder is the user's unit: it is what moves to the NAS.** It is
   self-contained: photos, `.xxh128` manifest, owner, and (later) the tags, marks
   and location sidecars for those photos. Nothing a session needs lives outside it.
+- **Import by session at home:** plug the vault into the Mac or NAS, open
+  `DUMPS/`, import each session folder as a unit.
+- **`SESSION.txt` (visible)** in every session folder: owner, card label and ID,
+  insert time, file count and size, verified status, and the manifest check
+  command. `.offload/` is hidden on a Mac and folders are never renamed (that
+  would be a move), so this is how the owner is visible at import. Rewritten
+  atomically when the owner is set; it is metadata, never a photo.
 - **`.ogbpi/` is the core's internal index** (vault identity, per-card ledgers,
   recon lists). How the core organises it is the core's business. It stays on the
   vault and is never moved.
@@ -442,6 +450,7 @@ VAULT/
   .ogbpi/...                                          core's internal index (identity, card ledgers, recon): stays on the vault
   DUMPS/<YYYY-MM-DD_HHMM>_<label>_<short card ID>/   one folder per insert (session): moves to the NAS
     DCIM/...                                         only the new files, card structure kept
+    SESSION.txt                                      visible summary: owner, card, time, counts, verified
     .offload/manifest.xxh128, owner.json
   _logs/history.tsv, runs/<run log>, health.html, health.log
 ```
@@ -482,6 +491,7 @@ on the NAS; the vault is then reformatted and reused.
 See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
+- **NAS reads exFAT?** Depends on the NAS make and model (open question 1). If not, import from the Mac.
 - **Home check (proposed P1):** a small script, run on the Mac or NAS, that checks the NAS copy against the `.xxh128` manifests and answers "all N files present and identical: safe to format the vault".
 - **Questions when the screen app is dead:** should the Rust fallback screen also show the question (left half Vault, right half Camera card)? Proposed, not yet agreed.
 - **Desk test:** format a card in each camera and confirm the card ID changes (expected by the filesystem standard; verified, not assumed).
