@@ -121,7 +121,7 @@ The split is by role:
 | Source of truth | Plain, append-only files on the vault per card folder: `verified.txt`, `.xxh128` manifests, check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
 | Fast lookups | SQLite index on the boot card data partition. Always rebuildable from the vault files |
 | How parts talk | `status.json` (versioned schema), heartbeat files, journals. Requests only through `fo-ctl`. No network sockets on the rig |
-| Config | TOML. Shot-check thresholds live in config, so tuning doesn't need code changes |
+| Config | One TOML setup file (`ogbpi.toml`): users and settings, read-only to the core and L3. Shot-check thresholds live in config, so tuning doesn't need code changes |
 | Location input | GPX 1.1 for every source (fenix FIT is converted on import) |
 | Photo metadata | XMP sidecars. Never modify a NEF |
 | External tools | libjpeg-turbo (scaled preview decode), exiftool (Nikon maker notes) |
@@ -337,7 +337,37 @@ and which vaults hold its folder.
 - **Unplugged during setup or rebuild:** the marker write is atomic; thumbnail
   builds resume where they stopped.
 
-## 8. Lifecycle: vault, boot card and NAS
+## 8. Backup run, settings and users (core, L1)
+
+### Setup file: users and settings
+- **One setup file** (`ogbpi.toml`, on the boot card data partition), written at
+  install or edited by the owner over SSH. It holds **user profiles** and the
+  **settings** (folder naming tokens, policies, `VAULT_MIN_SIZE`, ...).
+- **The core and L3 only read it.** Nothing on the screen or the phone page
+  edits it (settings from the phone: P1, with a password, through `fo-ctl` checks).
+- The core validates it at load: only known keys and allowed values. An invalid
+  file keeps the last good one and raises a health alert. User names are cleaned
+  to safe characters; no free text ever becomes a path.
+- Out of the box: one user, "Owner", and the defaults below.
+
+### Users and card owners
+- Each card has an **owner**, stored as data: in the card registry and in
+  `.offload/owner.json` (append-only history of owner changes) in the card folder.
+- **Folders on the vault stay neutral** (no user in the path), so correcting a
+  wrong owner is a new record, never a file move. At home the NAS copy files each
+  card folder under its owner.
+- How a new card gets its owner: **open** (active user, or ask "Whose card?").
+
+### Vault layout
+```
+VAULT/
+  .ogbpi/vault.json
+  DUMPS/<first-seen date>_<label>_<short card ID>/   card files, exactly as on the card
+    .offload/verified.txt, manifest.xxh128, owner.json
+  _logs/history.tsv, runs/<run log>, health.html, health.log
+```
+
+## 9. Lifecycle: vault, boot card and NAS
 
 The vault is not a permanent library. It is a working buffer that lets camera
 cards be rotated in the field and lets the Pi be used for review. Photos end up
@@ -367,12 +397,14 @@ on the NAS; the vault is then reformatted and reused.
    full to a new vault. This is correct: the new vault doesn't hold it.
 9. **Formatting the vault at home is the point where the rig's protection ends.**
    The `.xxh128` manifests travel with the photos so the NAS copy can be proven
-   complete before the vault is formatted (see the home check in §9).
+   complete before the vault is formatted (see the home check in §10).
 
-## 9. Still open
+## 10. Still open
 See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
+- **New card owner:** active user shown on the home screen (tap to switch), or ask "Whose card?" when more than one user exists.
+- **Backup run policies:** changed file with the same name (`~2` copy + amber alert?), partial failure (finish the rest, then red?), vault too full (refuse before writing?).
 - **Home check (proposed P1):** a small script, run on the Mac or NAS, that checks the NAS copy against the `.xxh128` manifests and answers "all N files present and identical: safe to format the vault".
 - **Questions when the screen app is dead:** should the Rust fallback screen also show the question (left half Vault, right half Camera card)? Proposed, not yet agreed.
 - **Desk test:** format a card in each camera and confirm the card ID changes (expected by the filesystem standard; verified, not assumed).
