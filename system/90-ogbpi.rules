@@ -1,0 +1,5 @@
+# OGBpi: udev only tells fo-core that a disk came or went. Nothing automounts.
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*", ENV{ID_FS_TYPE}!="", RUN+="/usr/local/bin/fo-ctl disk added $devnode"
+ACTION=="remove", SUBSYSTEM=="block", KERNEL=="sd*", RUN+="/usr/local/bin/fo-ctl disk removed $devnode"
+# Flight mode: a radio that appears late (driver loaded after boot) gets the saved setting at once.
+ACTION=="add", SUBSYSTEM=="rfkill", RUN+="/usr/local/bin/fo-core --flight-restore"

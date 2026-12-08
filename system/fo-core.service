@@ -1,0 +1,18 @@
+# The core (L1). Stopping it, on every shutdown route, runs the clean sequence:
+# stop the run, unmount the card, sync and unmount the vault (up to 60 s).
+[Unit]
+Description=OGBpi core
+After=local-fs.target fo-flight-restore.service
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/fo-core
+Restart=always
+RestartSec=2
+WatchdogSec=30
+TimeoutStopSec=90
+RuntimeDirectory=ogbpi
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

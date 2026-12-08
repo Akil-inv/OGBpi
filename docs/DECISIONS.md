@@ -498,7 +498,10 @@ Nothing is copied unless a vault copy turns out to be damaged.
 - **Persists across reboots:** stored on the boot card data partition and restored
   at boot by a unit that runs **before** NetworkManager and Bluetooth start, so the
   radios never flash on. systemd's own rfkill restore is disabled.
-- **Fail-safe:** if the saved state can't be read, flight mode comes up **ON**.
+- **Fail-safe:** if the saved state can't be read, flight mode comes up **ON** (a missing
+  file too, e.g. before the data partition is mounted; `install.sh` saves OFF once
+  so a fresh rig has its radios on for setup). A radio whose driver loads late is
+  caught by a udev rule that applies the saved setting at once.
 - In flight mode the phone page and SSH over Wi-Fi are unavailable.
 
 ### Shutdown

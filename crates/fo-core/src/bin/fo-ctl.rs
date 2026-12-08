@@ -4,6 +4,9 @@
 //!   fo-ctl answer <question-id> camera|vault [--confirm]
 //!   fo-ctl set-owner <session> <user>
 //!   fo-ctl shutdown [--force]
+//!   fo-ctl flight on|off                          radios off (on) / on (off), confirmed
+//!   fo-ctl flight restore                         apply the saved setting (root only)
+//!   fo-ctl activity                               a touch on the screen: restart the idle timer
 //!   fo-ctl disk added|removed <device>          (udev, root only)
 //!
 //! Prints the core's JSON reply. Exit codes: 0 done, 1 refused, 2 usage,
@@ -17,7 +20,7 @@ use serde_json::{json, Value};
 fn usage() -> ! {
     eprintln!(
         "usage: fo-ctl status | answer <id> camera|vault [--confirm] | set-owner <session> <user> \
-         | shutdown [--force] | disk added|removed <device>"
+         | shutdown [--force] | flight on|off|restore | activity | disk added|removed <device>"
     );
     std::process::exit(2)
 }
@@ -33,6 +36,9 @@ fn main() {
         }
         ["set-owner", session, user] => json!({"cmd": "set-owner", "session": session, "user": user}),
         ["shutdown"] => json!({"cmd": "shutdown", "force": flag("--force")}),
+        ["flight", "restore"] => json!({"cmd": "flight-restore"}),
+        ["flight", mode @ ("on" | "off")] => json!({"cmd": "flight", "mode": mode}),
+        ["activity"] => json!({"cmd": "activity"}),
         ["disk", "added", dev] => json!({"cmd": "disk-added", "dev": dev}),
         ["disk", "removed", dev] => json!({"cmd": "disk-removed", "dev": dev}),
         _ => usage(),

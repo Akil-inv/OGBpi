@@ -19,6 +19,7 @@ use crate::classify::{classify, Decision, Facts, Kind};
 use crate::config::Config;
 use crate::disk::{self, MountMode, Probe};
 use crate::engine::{self, Event, Faults, Job, Outcome, RunError, Verdict};
+use crate::flight;
 use crate::fsutil;
 use crate::identity::{self, Registry, VaultMarker};
 use crate::question::Questions;
@@ -69,8 +70,25 @@ pub struct Paths {
     pub data_dir: PathBuf,
     /// Where disks are mounted.
     pub mount_base: PathBuf,
-    /// `status.json` (in RAM, /run).
+    /// `status.json` (in RAM, /run). Heartbeats are in `hb/` next to it.
     pub status_file: PathBuf,
+    /// Radio switches (`/sys/class/rfkill`).
+    pub rfkill_dir: PathBuf,
+}
+
+impl Paths {
+    /// The usual layout: data on the boot card, status in RAM.
+    pub fn new(data_dir: &Path, run_dir: &Path) -> Paths {
+        Paths {
+            data_dir: data_dir.into(),
+            mount_base: run_dir.join("mnt"),
+            status_file: run_dir.join("status.json"),
+            rfkill_dir: PathBuf::from(crate::flight::SYSFS),
+        }
+    }
+    fn heartbeats(&self) -> PathBuf {
+        self.status_file.parent().unwrap_or(Path::new("/")).join("hb")
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -160,6 +178,13 @@ struct State {
     stopping: bool,
     stop_flag: Arc<AtomicBool>,
     last_status_write: Option<Instant>,
+    flight: Option<flight::Report>,
+    /// Last activity, for idle shutdown.
+    last_active: Option<Instant>,
+    /// Latest report from fo-health.
+    health: Value,
+    /// Health events waiting for a vault to be written to `_logs/health.log`.
+    health_backlog: Vec<String>,
 }
 
 pub struct Core {
@@ -380,6 +405,7 @@ impl Core {
         let mut reg = Registry::load(&self.paths.data_dir).map_err(|e| e.to_string())?;
         reg.note_vault(&marker, &p.probe, now());
         reg.save(&self.paths.data_dir).map_err(|e| e.to_string())?;
+        Self::write_health_logs(&root, &st.health, &std::mem::take(&mut st.health_backlog));
         st.vault = Some(VaultSlot {
             dev: dev.into(),
             root,
@@ -719,6 +745,8 @@ impl Core {
             "last": st.last,
             "alerts": st.alerts,
             "users": cfg.users,
+            "flight": st.flight,
+            "health": st.health,
         })
     }
 
@@ -738,6 +766,179 @@ impl Core {
         data.push(b'\n');
         let _ = fsutil::atomic_write(&self.paths.status_file, &data);
     }
+}
+
+impl Core {
+    // ---- flight mode --------------------------------------------------------------------
+
+    /// Radios off (`on`) or on, saved for the next boot and confirmed by read-back.
+    pub fn flight(&self, on: bool) -> Result<Value, String> {
+        flight::save(&self.paths.data_dir, on).map_err(|e| format!("flight mode not saved: {e}"))?;
+        Ok(self.flight_apply(on))
+    }
+
+    /// Apply the saved setting (boot, core start). Unreadable: ON.
+    pub fn flight_restore(&self) -> Value {
+        self.flight_apply(flight::saved(&self.paths.data_dir))
+    }
+
+    fn flight_apply(&self, on: bool) -> Value {
+        let r = flight::apply(&self.paths.rfkill_dir, on);
+        let mut st = self.st.lock().unwrap();
+        st.alerts.retain(|a| !a.text.starts_with("Flight mode NOT confirmed"));
+        if on && !r.confirmed {
+            Self::alert(
+                &mut st,
+                "red",
+                format!("Flight mode NOT confirmed: {} still on", r.wrong.join(", ")),
+            );
+        }
+        log_line(&self.paths.data_dir, &json!({"flight": r}));
+        st.flight = Some(r.clone());
+        self.publish(&mut st, true);
+        json!(r)
+    }
+
+    // ---- idle shutdown ------------------------------------------------------------------
+
+    /// Something happened (a touch on the screen, a request): restart the idle timer.
+    pub fn touch(&self) {
+        self.st.lock().unwrap().last_active = Some(Instant::now());
+    }
+
+    /// How long the rig has been idle, or None while something is running
+    /// (a backup, a queue, a busy background program or an SSH session).
+    pub fn idle_for(&self) -> Option<std::time::Duration> {
+        let mut st = self.st.lock().unwrap();
+        let busy = st.run.is_some() || !st.queue.is_empty() || st.stopping;
+        let busy = busy || busy_heartbeats(&self.paths.heartbeats()) || ssh_sessions() > 0;
+        let t = st.last_active.get_or_insert_with(Instant::now);
+        if busy {
+            *t = Instant::now();
+            return None;
+        }
+        Some(t.elapsed())
+    }
+
+    /// True when the idle limit (`idle_shutdown_min`, 0 = never) is reached.
+    pub fn idle_shutdown_due(&self) -> bool {
+        let min = self.config().settings.idle_shutdown_min as u64;
+        min > 0 && self.idle_for().is_some_and(|d| d.as_secs() >= min * 60)
+    }
+
+    // ---- health (from fo-health) --------------------------------------------------------
+
+    /// fo-health's report: `{"components": {...}, "events": ["<line>", ...]}`.
+    /// Shown in status.json; events go to the vault's `_logs/health.log` and the
+    /// `_logs/health.html` page is rewritten (now, or when a vault is next attached).
+    pub fn health_report(&self, report: &Value) -> Result<Value, String> {
+        let comps = report.get("components").cloned().unwrap_or(json!({}));
+        let events: Vec<String> = report["events"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| e.as_str().map(clean_line)).collect())
+            .unwrap_or_default();
+        let mut st = self.st.lock().unwrap();
+        let changed = st.health != comps || !events.is_empty();
+        st.health = comps;
+        let mut on_vault = false;
+        if changed {
+            if let Some(v) = st.vault.as_ref() {
+                on_vault = Self::write_health_logs(&v.root, &st.health, &events);
+            } else {
+                st.health_backlog.extend(events);
+                let n = st.health_backlog.len();
+                if n > 1000 {
+                    st.health_backlog.drain(..n - 1000);
+                }
+            }
+            self.publish(&mut st, true);
+        }
+        Ok(json!({"ok": true, "on_vault": on_vault}))
+    }
+
+    /// Append events to `_logs/health.log` and rewrite `_logs/health.html`.
+    fn write_health_logs(root: &Path, comps: &Value, events: &[String]) -> bool {
+        let logs = root.join("_logs");
+        if fsutil::create_dir_all_durable(&logs).is_err() {
+            return false;
+        }
+        let log = logs.join("health.log");
+        let mut ok = events.iter().all(|e| fsutil::append_line_durable(&log, e).is_ok());
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        let tail: Vec<&str> = text.lines().rev().take(300).collect();
+        ok &= fsutil::atomic_write(&logs.join("health.html"), health_html(comps, &tail).as_bytes()).is_ok();
+        ok
+    }
+}
+
+fn clean_line(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(2000)
+        .collect()
+}
+
+fn html_esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// A static page that opens on a Mac or iPad at home, without the rig.
+fn health_html(comps: &Value, newest_first: &[&str]) -> String {
+    let (date, hm, _) = local_time(now());
+    let mut rows = String::new();
+    if let Some(m) = comps.as_object() {
+        for (name, c) in m {
+            let state = c["state"].as_str().unwrap_or("?");
+            let color = match state {
+                "OK" => "#1b7f3a",
+                "DEGRADED" => "#b26a00",
+                "ABSENT" => "#777",
+                _ => "#b3261e",
+            };
+            rows += &format!(
+                "<tr><td>{}</td><td style=\"color:{color};font-weight:bold\">{}</td><td>{}</td></tr>\n",
+                html_esc(name),
+                html_esc(state),
+                html_esc(c["reason"].as_str().unwrap_or(""))
+            );
+        }
+    }
+    let events: String = newest_first.iter().map(|l| format!("{}\n", html_esc(l))).collect();
+    format!(
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>OGBpi health</title>\
+<meta name=\"viewport\" content=\"width=device-width\"><style>body{{font:15px -apple-system,sans-serif;margin:1.5em;max-width:60em}}\
+table{{border-collapse:collapse}}td,th{{border:1px solid #ccc;padding:.3em .6em;text-align:left}}pre{{white-space:pre-wrap;font-size:13px}}</style></head>\
+<body><h1>On the GO Backup: health</h1><p>Written {date} {hm}.</p><h2>Components</h2><table><tr><th>Part</th><th>State</th><th>Reason</th></tr>\n{rows}</table>\
+<h2>Events (newest first)</h2><pre>{events}</pre></body></html>\n"
+    )
+}
+
+/// Background programs report `"busy": true` in their heartbeat while working.
+fn busy_heartbeats(dir: &Path) -> bool {
+    let Ok(d) = fs::read_dir(dir) else { return false };
+    d.flatten().any(|e| {
+        let Ok(b) = fs::read(e.path()) else { return false };
+        let Ok(v) = serde_json::from_slice::<Value>(&b) else {
+            return false;
+        };
+        v["busy"] == true && now().saturating_sub(v["at"].as_u64().unwrap_or(0)) < 60
+    })
+}
+
+/// Open SSH logins (OpenSSH names its per-login process `sshd: user@...` or `sshd-session: user@...`).
+pub fn ssh_sessions() -> usize {
+    let Ok(d) = fs::read_dir("/proc") else { return 0 };
+    d.flatten()
+        .filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()))
+        .filter(|e| {
+            let c = fs::read(e.path().join("cmdline")).unwrap_or_default();
+            let c = String::from_utf8_lossy(&c);
+            (c.starts_with("sshd: ") || c.starts_with("sshd-session: ")) && c.contains('@')
+        })
+        .count()
 }
 
 /// Append to the core's log on the boot card data partition.

@@ -5,15 +5,19 @@
 //! - `identity`: card IDs, vault marker, boot-card registry.
 //! - `classify` / `question`: vault or camera card, and asking the user.
 //! - `config`: the setup file. `core`: the service state (vault, cards, queue, runs).
+//! - `server`: the gate (`fo-ctl` socket). `flight`: radios. `health`: fo-health's checks.
 
 pub mod classify;
 pub mod config;
 pub mod core;
 pub mod disk;
 pub mod engine;
+pub mod flight;
 pub mod fsutil;
+pub mod health;
 pub mod identity;
 pub mod ledger;
 pub mod question;
 pub mod scan;
+pub mod sd;
 pub mod server;

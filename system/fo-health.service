@@ -1,0 +1,15 @@
+# The watcher (L1). Separate from fo-core; itself watched by systemd's watchdog.
+[Unit]
+Description=OGBpi health watcher
+After=fo-core.service
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/fo-health
+Restart=always
+RestartSec=5
+WatchdogSec=60
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

@@ -52,6 +52,10 @@ impl Gate {
     pub fn handle(&self, uid: u32, req: &Value) -> Value {
         let caller = self.caller_of(uid);
         let cmd = req["cmd"].as_str().unwrap_or("");
+        // A person did something: restart the idle timer. (Status polls don't count.)
+        if caller != Caller::Other && matches!(cmd, "answer" | "set-owner" | "flight" | "activity") {
+            self.core.touch();
+        }
         let r = if req["v"].as_u64() != Some(PROTOCOL as u64) {
             Err(format!("protocol version {PROTOCOL} needed"))
         } else if !allowed(caller, cmd) {
@@ -70,6 +74,16 @@ impl Gate {
         let line = json!({"at": crate::core::now(), "uid": uid, "request": args, "ok": r.is_ok(), "error": r.err()});
         let _ = fsutil::append_line_durable(&self.log_dir.join("fo-ctl.log"), &line.to_string());
         reply
+    }
+
+    /// Start the power-off (systemd then stops fo-core: the clean sequence runs).
+    pub fn power_off(&self) -> Result<(), String> {
+        let (prog, args) = self.poweroff.split_first().ok_or("no poweroff command")?;
+        std::process::Command::new(prog)
+            .args(args)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     fn run(&self, cmd: &str, req: &Value) -> Result<Value, String> {
@@ -91,6 +105,14 @@ impl Gate {
                 self.core.answer(id, choice, req["confirm"].as_bool().unwrap_or(false))
             }
             "set-owner" => self.core.set_owner(&s("session")?, &s("user")?),
+            "flight" => match s("mode")?.as_str() {
+                "on" => self.core.flight(true),
+                "off" => self.core.flight(false),
+                o => Err(format!("unknown flight mode {o}")),
+            },
+            "flight-restore" => Ok(self.core.flight_restore()),
+            "activity" => Ok(json!({"ok": true})),
+            "health-report" => self.core.health_report(&req["report"]),
             "shutdown" => {
                 let force = req["force"].as_bool().unwrap_or(false);
                 // Refuse here if a run is active and not forced; the sequence itself
@@ -102,11 +124,7 @@ impl Gate {
                 if force {
                     self.core.stop_run();
                 }
-                let (prog, args) = self.poweroff.split_first().ok_or("no poweroff command")?;
-                std::process::Command::new(prog)
-                    .args(args)
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
+                self.power_off()?;
                 Ok(json!({"ok": true}))
             }
             _ => Err(format!("unknown command {cmd:?}")),
@@ -119,7 +137,8 @@ pub fn allowed(c: Caller, cmd: &str) -> bool {
     match cmd {
         "status" => true,
         "disk-added" | "disk-removed" => c == Caller::Root,
-        "answer" | "set-owner" | "shutdown" => matches!(c, Caller::Root | Caller::Screen),
+        "answer" | "set-owner" | "shutdown" | "flight" | "activity" => matches!(c, Caller::Root | Caller::Screen),
+        // flight-restore (boot unit) and health-report (fo-health): root only.
         _ => c == Caller::Root,
     }
 }
@@ -143,14 +162,19 @@ pub fn peer_uid(s: &UnixStream) -> io::Result<u32> {
     Ok(cred.uid)
 }
 
-/// Listen on the socket (anyone local may connect; the gate decides what they may do).
-pub fn serve(gate: Arc<Gate>, socket: &Path) -> io::Result<()> {
+/// Create the socket (anyone local may connect; the gate decides what they may do).
+pub fn bind(socket: &Path) -> io::Result<UnixListener> {
     let _ = std::fs::remove_file(socket);
     if let Some(d) = socket.parent() {
         std::fs::create_dir_all(d)?;
     }
     let l = UnixListener::bind(socket)?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o666))?;
+    Ok(l)
+}
+
+/// Answer requests, one thread per connection.
+pub fn serve(gate: Arc<Gate>, l: UnixListener) -> io::Result<()> {
     for conn in l.incoming() {
         let Ok(conn) = conn else { continue };
         let g = gate.clone();
@@ -180,6 +204,8 @@ use std::io::Read as _;
 /// Client side, used by `fo-ctl`.
 pub fn request(socket: &Path, req: &Value) -> io::Result<Value> {
     let mut s = UnixStream::connect(socket)?;
+    // A hung core must not hang the caller (the screen, fo-health).
+    s.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
     writeln!(s, "{req}")?;
     let mut line = String::new();
     BufReader::new(s).read_line(&mut line)?;
@@ -198,5 +224,9 @@ mod tests {
         assert!(allowed(Caller::Screen, "answer"));
         assert!(allowed(Caller::Root, "disk-added"));
         assert!(!allowed(Caller::Screen, "anything-new"));
+        assert!(allowed(Caller::Screen, "flight"));
+        assert!(!allowed(Caller::Screen, "flight-restore"));
+        assert!(!allowed(Caller::Screen, "health-report"));
+        assert!(!allowed(Caller::Other, "flight"));
     }
 }

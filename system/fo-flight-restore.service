@@ -1,0 +1,15 @@
+# Applies the saved flight mode before networking and Bluetooth start, so the
+# radios never flash on. systemd-rfkill (its own restore) is masked by install.sh.
+[Unit]
+Description=OGBpi flight mode restore
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target NetworkManager.service wpa_supplicant.service bluetooth.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/fo-core --flight-restore
+
+[Install]
+WantedBy=sysinit.target

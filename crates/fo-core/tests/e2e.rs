@@ -93,6 +93,11 @@ fn core_and_ctl_back_up_a_card() {
     disk::unmount(&m).unwrap();
 
     fs::create_dir_all(t.join("data")).unwrap();
+    let radio = t.join("rfkill/rfkill0");
+    fs::create_dir_all(&radio).unwrap();
+    for (f, v) in [("name", "phy0"), ("type", "wlan"), ("soft", "0"), ("hard", "0")] {
+        fs::write(radio.join(f), v).unwrap();
+    }
     fs::write(t.join("data/ogbpi.toml"), "[settings]\nvault_reserve_gb = 1\n").unwrap();
     let run = t.join("run");
     let sock = run.join("core.sock");
@@ -104,6 +109,7 @@ fn core_and_ctl_back_up_a_card() {
                 "--run",
                 run.to_str().unwrap(),
             ])
+            .args(["--rfkill", t.join("rfkill").to_str().unwrap()])
             .args(["--screen-user", "nobody-not-screen", "--poweroff", "true"])
             .spawn()
             .unwrap(),
@@ -139,6 +145,33 @@ fn core_and_ctl_back_up_a_card() {
     // Every call was logged.
     let log = fs::read_to_string(t.join("data/fo-ctl.log")).unwrap();
     assert!(log.lines().count() >= 6);
+
+    // Flight mode: not for other users; on and confirmed for root (and the screen).
+    assert_eq!(ctl(&sock, &["flight", "on"], true).0, 1);
+    let (code, v) = ctl(&sock, &["flight", "on"], false);
+    assert_eq!((code, &v["result"]["confirmed"]), (0, &Value::Bool(true)), "{v}");
+    assert_eq!(fs::read_to_string(radio.join("soft")).unwrap(), "1");
+
+    // fo-health reports to the core; it lands in status and on the vault.
+    let mut health = Daemon(
+        Command::new(env!("CARGO_BIN_EXE_fo-health"))
+            .args([
+                "--data",
+                t.join("data").to_str().unwrap(),
+                "--run",
+                run.to_str().unwrap(),
+            ])
+            .args(["--interval", "1"])
+            .spawn()
+            .unwrap(),
+    );
+    wait_for(&sock, |s| s["health"]["core"]["state"] == "OK");
+    let _ = health.0.kill();
+    let _ = health.0.wait();
+    let vault_logs = run.join("mnt/vault/_logs");
+    assert!(fs::read_to_string(vault_logs.join("health.html"))
+        .unwrap()
+        .contains("core"));
 
     // SIGTERM (systemd stopping fo-core): clean shutdown, vault unmounted.
     let pid = _d.0.id().to_string();

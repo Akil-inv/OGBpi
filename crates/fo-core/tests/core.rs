@@ -69,6 +69,7 @@ impl T {
             data_dir: tmp.path().join("data"),
             mount_base: tmp.path().join("mnt"),
             status_file: tmp.path().join("run/status.json"),
+            rfkill_dir: tmp.path().join("rfkill"),
         };
         let cfg = Config::parse("users = [\"Akilan\", \"Son\"]\n[settings]\nvault_reserve_gb = 1").unwrap();
         let core = Core::new(ops.clone(), paths, cfg);
@@ -253,6 +254,7 @@ fn vault_full_is_red_and_writes_nothing() {
         data_dir: t2.tmp.path().join("data"),
         mount_base: t2.tmp.path().join("mnt"),
         status_file: t2.tmp.path().join("run/status.json"),
+        rfkill_dir: t2.tmp.path().join("rfkill"),
     };
     let cfg = Config::parse("[settings]\nvault_reserve_gb = 500").unwrap();
     let core = Core::new(t2.ops.clone(), paths, cfg);
@@ -278,4 +280,105 @@ fn shutdown_needs_force_while_running_and_closes_cleanly() {
     let r = t.core.shutdown(false).unwrap();
     assert_eq!(r["vault_closed"], true);
     assert!(t.core.disk_added(&v).is_err(), "no new disks while shutting down");
+}
+
+fn radio(t: &T, n: &str) {
+    let r = t.tmp.path().join("rfkill").join(n);
+    fs::create_dir_all(&r).unwrap();
+    fs::write(r.join("name"), "phy0").unwrap();
+    fs::write(r.join("type"), "wlan").unwrap();
+    fs::write(r.join("soft"), "0").unwrap();
+    fs::write(r.join("hard"), "0").unwrap();
+}
+
+#[test]
+fn flight_mode_is_saved_confirmed_and_restored() {
+    let t = T::new();
+    radio(&t, "rfkill0");
+    let r = t.core.flight(true).unwrap();
+    assert_eq!(r["confirmed"], true);
+    assert_eq!(t.status()["flight"]["on"], true);
+    assert_eq!(
+        fs::read_to_string(t.tmp.path().join("rfkill/rfkill0/soft")).unwrap(),
+        "1"
+    );
+
+    // Something switches the radio back on; a restart restores the saved setting.
+    fs::write(t.tmp.path().join("rfkill/rfkill0/soft"), "0").unwrap();
+    t.core.flight_restore();
+    assert_eq!(
+        fs::read_to_string(t.tmp.path().join("rfkill/rfkill0/soft")).unwrap(),
+        "1"
+    );
+
+    // Unreadable setting: ON.
+    t.core.flight(false).unwrap();
+    fs::write(t.tmp.path().join("data/flight.json"), "{broken").unwrap();
+    assert_eq!(t.core.flight_restore()["on"], true);
+}
+
+#[test]
+fn flight_not_confirmed_raises_red_alert() {
+    let t = T::new();
+    radio(&t, "rfkill0");
+    // A radio whose switch can't be set.
+    let s = t.tmp.path().join("rfkill/rfkill0/soft");
+    fs::remove_file(&s).unwrap();
+    fs::create_dir(&s).unwrap();
+    t.core.flight(true).unwrap();
+    let st = t.status();
+    assert_eq!(st["flight"]["confirmed"], false);
+    assert!(st["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["level"] == "red" && a["text"].as_str().unwrap().starts_with("Flight mode NOT confirmed")));
+}
+
+#[test]
+fn idle_timer_runs_only_when_nothing_is_busy() {
+    let t = T::new();
+    assert!(t.core.idle_for().is_some(), "nothing running: idle");
+    // A background program reports busy in its heartbeat.
+    let hb = t.tmp.path().join("run/hb");
+    fs::create_dir_all(&hb).unwrap();
+    let at = fo_core::core::now();
+    fs::write(hb.join("checks.json"), format!("{{\"at\": {at}, \"busy\": true}}")).unwrap();
+    assert!(t.core.idle_for().is_none());
+    // A stale heartbeat (crashed program) doesn't keep the rig on.
+    fs::write(
+        hb.join("checks.json"),
+        format!("{{\"at\": {}, \"busy\": true}}", at - 120),
+    )
+    .unwrap();
+    let d = t.core.idle_for().unwrap();
+    assert!(d.as_secs() < 2, "timer restarted when busy ended");
+    assert!(!t.core.idle_shutdown_due());
+}
+
+#[test]
+fn health_report_goes_to_status_and_vault_logs() {
+    let t = T::new();
+    let report = serde_json::json!({
+        "components": {"screen": {"state": "FAILED", "reason": "no heartbeat <script>"}},
+        "events": ["2026-12-20 06:14 screen FAILED: no heartbeat"]
+    });
+    // No vault yet: kept, written when the vault arrives.
+    assert_eq!(t.core.health_report(&report).unwrap()["on_vault"], false);
+    assert_eq!(t.status()["health"]["screen"]["state"], "FAILED");
+    let v = t.disk("sda1", "AAAA-0001", 1000 * GB);
+    t.core.disk_added(&v).unwrap();
+    t.core.answer(t.question_id(), Kind::Vault, true).unwrap();
+    let logs = t.root("sda1").join("_logs");
+    assert!(fs::read_to_string(logs.join("health.log"))
+        .unwrap()
+        .contains("screen FAILED"));
+    let html = fs::read_to_string(logs.join("health.html")).unwrap();
+    assert!(html.contains("&lt;script&gt;") && !html.contains("<script>"));
+    // With the vault: written straight away.
+    let r2 = serde_json::json!({"components": {}, "events": ["screen OK again"]});
+    assert_eq!(t.core.health_report(&r2).unwrap()["on_vault"], true);
+    assert!(fs::read_to_string(logs.join("health.log"))
+        .unwrap()
+        .contains("OK again"));
 }
