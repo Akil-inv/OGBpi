@@ -77,7 +77,8 @@ The split is by role:
 | Folder test mode (`--card-dir/--vault-dir`) | L1 |
 | Re-verify (full independent second read) | L1, triggered via L2 |
 | **Control** | |
-| `fo-ctl`: re-verify, flight on/off/restore, shutdown [force], publish outputs | L2 |
+| `fo-ctl`: re-verify, flight on/off/restore, shutdown [force], publish outputs, answer, config schema/apply | L2 |
+| Config page (web, SSH-only) | L4 |
 | Flight mode restored at boot | L0 unit calling L2 |
 | **Health and housekeeping** | |
 | `fo-health`: contracts, restarts, `health.json`, `health.html`, `health.log` | L1 |
@@ -343,8 +344,20 @@ and which vaults hold its folder.
 - **One setup file** (`ogbpi.toml`, on the boot card data partition), written at
   install or edited by the owner over SSH. It holds **user profiles** and the
   **settings** (folder naming tokens, policies, `VAULT_MIN_SIZE`, ...).
-- **The core and L3 only read it.** Nothing on the screen or the phone page
-  edits it (settings from the phone: P1, with a password, through `fo-ctl` checks).
+- **The core and L3 only read it.** Nothing on the screen edits it.
+- **Config page (web, edits `ogbpi.toml`):**
+  - Reached **only through SSH**: it listens on the Pi's localhost, never on
+    Wi-Fi or the hotspot. From a Mac: `ssh -L 8080:localhost:8080 <user>@<pi>`,
+    then open `http://localhost:8080`. The SSH key is the login; no password or
+    HTTPS needed. A phone SSH app with port forwarding works the same way.
+  - Started on demand (systemd socket activation): no idle battery cost.
+  - L4 Python. It **never writes the file**: it submits the edited config with
+    `fo-ctl config apply`. The core validates it, replaces `ogbpi.toml`
+    atomically, keeps previous versions (boot card, housekept) and logs the change.
+  - The core owns the list of settings and allowed values and serves it with
+    `fo-ctl config schema`; the page renders forms and dropdowns from it, so new
+    settings appear without page changes. Validation errors are shown on the page.
+  - Changes take effect at the next run, never in the middle of a backup.
 - The core validates it at load: only known keys and allowed values. An invalid
   file keeps the last good one and raises a health alert. User names are cleaned
   to safe characters; no free text ever becomes a path.
