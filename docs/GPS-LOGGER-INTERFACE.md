@@ -24,35 +24,32 @@ logger project. Nothing here has been tested on hardware.
 | **Logger** (ESP32-S3) | Logs GPS (and weather) continuously to append-only files. Advertises over Bluetooth LE. Serves its data on request. Bluetooth LE **peripheral** |
 | **OGBpi** | Scans for its paired logger, connects, pulls only new data, disconnects. Converts to GPX and geotags photos. Bluetooth LE **central** |
 
-## 3. Pairing (once per logger)
+## 3. Pairing (once per logger): USB cable only
 
-The logger has **no pairing button**. Two methods; **A is primary, B is the
-fallback** _(pending owner OK)_.
+The logger has no pairing button. **Pairing is done over a USB cable, once.**
+There is no over-the-air pairing and no fallback: the key exchange never goes
+over the air.
 
-### A. USB cable (out-of-band, strongest)
-1. User plugs the logger into a Pi USB port with a USB-C data cable.
+**Cable:** USB-C on the logger to **USB-A on the Pi** (the Pi 5's data ports are
+USB-A; its USB-C port is power input only). A C-to-C cable works with a C-to-A
+adapter on the Pi end. One of the Pi's free USB 2 ports is enough.
+
+1. User plugs the logger into the Pi.
 2. The logger enumerates as a USB serial device (ESP32-S3 native USB) with a fixed
    USB product string, e.g. `OGB GPS Logger` _(tbd)_.
 3. The Pi sends `PAIR <pi-id> <pi-public-key>`; the logger replies
-   `PAIRED <logger-id> <logger-public-key> <fw-version>`. Both store the peer.
+   `PAIRED <logger-id> <logger-public-key> <fw-version>`. Both store the peer, and
+   the bond used for Bluetooth LE is derived from these keys _(details tbd with the
+   logger project)_.
 4. Screen: "Logger <name> paired". User unplugs.
-- The key exchange never goes over the air.
+
 - The Pi does **not** treat the logger as a camera card: it is a serial device, not
-  a disk. (If a logger firmware ever exposes a disk, the core's disk rules apply;
-  see §10.)
-
-### B. Power-on window (no cable)
-1. User switches the logger off and on. **For 3 minutes after power-on**, an
-   unpaired-or-pairing-enabled logger advertises with the `pairable` flag set.
-2. User taps **Add device** on the Pi; the Pi lists loggers advertising `pairable`.
-3. User taps the logger; Bluetooth LE Secure Connections pairing runs ("Just Works"
-   inside the window) and both sides bond.
-4. After 3 minutes the logger stops accepting new pairings until the next power-on.
-
-### Pairing rules
+  a disk. (If a logger firmware ever exposes a disk, the core's disk rules apply; see §10.)
 - A logger can be paired with up to N rigs _(tbd, e.g. 2)_; a rig with up to M loggers _(tbd)_.
-- Unpairing: on the rig, Settings (config page); on the logger, by firmware option _(tbd)_.
+- Unpairing: on the rig, Settings (config page); on the logger, by plugging into a
+  rig and choosing "Unpair" on the screen _(tbd)_.
 - Paired peers are stored on the rig's boot card data partition (GPS Logger app folder).
+- The logger must have a **USB-C data port** (not charge-only) reachable from outside the case.
 
 ## 4. Discovery (after pairing)
 
@@ -61,7 +58,7 @@ fallback** _(pending owner OK)_.
   - logger ID (short form)
   - **data counter**: a number that increases whenever new data is logged (lets the
     rig skip connecting when nothing is new)
-  - flags: `pairable`, `low battery`, `storage nearly full`
+  - flags: `low battery`, `storage nearly full`
 - **Rig:** scans for ~30 s at boot, after each dump, then every ~10 min while on.
   Only when Bluetooth is allowed (not in flight mode).
 - The rig connects only to **paired** loggers, and only if the data counter has
@@ -89,7 +86,7 @@ fallback** _(pending owner OK)_.
 
 ## 6. Sync protocol (Bluetooth LE GATT)
 
-Service `OGB-GPS` _(UUIDs tbd)_. All traffic encrypted (bonded LE Secure Connections).
+Service `OGB-GPS` _(UUIDs tbd)_. All traffic encrypted with the keys exchanged at USB pairing.
 
 | Characteristic | Direction | Content |
 |---|---|---|
@@ -151,9 +148,8 @@ The user never sees an IP address.
 
 ## 11. Open questions
 
-1. Pairing: method A (USB cable) primary, B (power-on window) fallback?
-2. Does the logger case expose a USB-C **data** port?
-3. Logging rate and stationary behaviour; advertising interval (logger battery life).
-4. Storage size on the logger and its free-space policy.
-5. Number of rigs per logger and loggers per rig.
-6. Whether the logger has an LED (to confirm pairing to the user).
+1. Confirm the logger case exposes a USB-C **data** port.
+2. Logging rate and stationary behaviour; advertising interval (logger battery life).
+3. Storage size on the logger and its free-space policy.
+4. Number of rigs per logger and loggers per rig.
+5. Whether the logger has an LED (to confirm pairing to the user).
