@@ -77,7 +77,7 @@ The split is by role:
 | Folder test mode (`--card-dir/--vault-dir`) | L1 |
 | Re-verify (full independent second read) | L1, triggered via L2 |
 | **Control** | |
-| `fo-ctl`: re-verify, flight on/off/restore, shutdown [force], publish outputs, answer, set owner, config schema/apply | L2 |
+| `fo-ctl` (client) + `fo-core` socket: re-verify, flight on/off/restore, shutdown [force], publish outputs, answer, set owner, config schema/apply | L2 |
 | Config page (web, SSH-only) | L4 |
 | Flight mode restored at boot | L0 unit calling L2 |
 | **Health and housekeeping** | |
@@ -535,22 +535,23 @@ VAULT/
 
 The only way the Python layer can ask the core to act.
 
-### How it is called (proposed, pending owner OK)
+### How it is called
 - **`fo-core`** is one long-running Rust program (root) that holds all core state
   (vault, queue, questions, sessions). udev only tells it "a disk appeared".
 - **`fo-ctl`** is a small client that sends a command to `fo-core` over a **local
   Unix socket** (not reachable from any network).
 - `fo-core` checks **who is calling** (the OS reports the caller's user ID) and
   allows only the commands that caller may use.
-- **No `sudo`**: nothing in the Python layer ever runs as root. (Replaces the
-  handover's "sudo with fixed verbs".)
+- **No `sudo`**: nothing in the Python layer ever runs as root; it can only ask
+  from a fixed list, and the core decides. (Replaces the handover's "sudo with
+  fixed verbs". Purpose: limit what a bug or an attacker in the Python layer can do.)
 - `fo-health` stays a separate program, so the watcher doesn't depend on what it watches.
 
 ### Commands
 | Command | Used by | The core checks | Effect |
 |---|---|---|---|
 | `status` | anyone | none | Read-only status |
-| `answer <question> <option> [--confirm]` | screen | Question open, disk present, option offered. **Vault needs `--confirm`** (double-tap enforced by the core too; pending owner OK) | Classifies the disk |
+| `answer <question> <option> [--confirm]` | screen | Question open, disk present, option offered. **Vault needs `--confirm`** (the double-tap is enforced by the core too, so a screen bug or a bump can't write to a camera card) | Classifies the disk |
 | `set-owner <session> <user>` | screen | Session exists, user in profiles | Appends to `owner.json`, rewrites `SESSION.txt` |
 | `reverify` | screen | Card inserted, nothing else running | Queues a card re-verify |
 | `flight on\|off` | screen | none | Radios off/on, confirmed by read-back |
@@ -612,7 +613,6 @@ See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
 - **NAS reads exFAT?** Depends on the NAS make and model (open question 1). If not, import from the Mac.
-- **fo-ctl:** Unix socket + caller check instead of `sudo`; core enforces the double-tap (`--confirm`). Proposed, awaiting OK.
 - **Push notifications (P1):** which service.
 - **Home check (proposed P1):** a small script, run on the Mac or NAS, that checks the NAS copy against the `.xxh128` manifests and answers "all N files present and identical: safe to format the vault".
 - **Questions when the screen app is dead:** should the Rust fallback screen also show the question (left half Vault, right half Camera card)? Proposed, not yet agreed.
