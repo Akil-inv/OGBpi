@@ -333,9 +333,11 @@ and which vaults hold its folder.
   camera-card backup.
 
 ### Faults
-- **Damaged vault** (exFAT dirty, read errors): no automatic repair (a repair can
-  delete file entries). Red "Vault needs repair on a computer"; mounted read-only
-  so review still works.
+- **exFAT dirty flag alone** (normal after unplugging without shutdown): mount
+  normally, run the quick check, amber "Vault was unplugged without shutdown".
+- **Real errors** (read errors, unreadable folders): no automatic repair (a repair
+  can delete file entries). Red "Vault needs repair on a computer"; mounted
+  read-only so review still works.
 - **Unplugged during setup or rebuild:** the marker write is atomic; thumbnail
   builds resume where they stopped.
 
@@ -481,6 +483,41 @@ Nothing is copied unless a vault copy turns out to be damaged.
   ("Re-insert card X"); the good copy then goes into a new session, the bad one is
   recorded, never deleted.
 - Estimate: about 45–60 min and ~6 Wh per 1 TB (to be measured).
+
+### Flight mode (`fo-ctl flight on|off|restore`)
+- **On:** `rfkill block all` (Wi-Fi and Bluetooth). Ethernet and USB unaffected.
+- **Confirmed:** the core reads the radio state back. ✈ is always shown on screen
+  while on. If the radios are not confirmed off: red alert "Flight mode NOT confirmed".
+- **Persists across reboots:** stored on the boot card data partition and restored
+  at boot by a unit that runs **before** NetworkManager and Bluetooth start, so the
+  radios never flash on. systemd's own rfkill restore is disabled.
+- **Fail-safe:** if the saved state can't be read, flight mode comes up **ON**.
+- In flight mode the phone page and SSH over Wi-Fi are unavailable.
+
+### Shutdown
+**One clean sequence for every route** (screen button, Pi power button,
+`sudo poweroff`, overnight check finishing, idle shutdown). It runs as a step
+before the system shuts down, so no route can skip it:
+1. Stop accepting new cards.
+2. Stop background jobs (shot-check results saved per frame).
+3. Publish waiting marks and tags to the vault (up to ~10 s).
+4. Write logs and health.
+5. Unmount the card; sync and unmount the vault.
+6. LED off; screen: "Safe to unplug when the screen goes dark".
+7. Power off. `POWER_OFF_ON_HALT=1`: near-zero draw, screen dark.
+
+- **During a backup or re-verify:** double-tap "Backup running. Stop it and shut
+  down?". Forced: the run stops cleanly, the verified list is saved, the card is
+  marked interrupted (not safe to format); the next insert continues.
+- **Bank dies or cable pulled:** the power-cut path (recoverable).
+
+### Idle shutdown
+- **After 15 minutes idle** (`IDLE_SHUTDOWN_MIN`, default 15, a setting) the rig
+  shuts down through the clean sequence, to save the bank.
+- **Idle means none of these is running:** a backup or re-verify, the vault health
+  check, any background process (shot checks, thumbnails, publishing), an open
+  SSH session or the config page. The timer restarts when any of them ends.
+- A touch on the screen also restarts the timer, so review is never cut off.
 
 ### Vault layout
 ```
