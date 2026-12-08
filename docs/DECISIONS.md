@@ -715,9 +715,55 @@ on the NAS; the vault is then reformatted and reused.
    full to a new vault. This is correct: the new vault doesn't hold it.
 9. **Formatting the vault at home is the point where the rig's protection ends.**
    The `.xxh128` manifests travel with the photos so the NAS copy can be proven
-   complete before the vault is formatted (see the home check in §12).
+   complete before the vault is formatted (see the home check in §13).
 
-## 12. Still open
+## 12. L3: screen shell and apps (Python)
+
+The screen is a **shell** that hosts **apps**. New features arrive as apps; the
+core never changes for an app.
+
+### The shell (`fo-screen`)
+Owns everything that must always work:
+- the display, touch, backlight, top bar, status pane, nav and the lock while busy;
+- the safety screens: Home, disk question, owner picker, run progress, verdicts,
+  alerts strip, shutdown;
+- reading `status.json` and sending actions through `fo-ctl`.
+
+### Apps
+- Each app is a folder with an **`app.toml`** manifest:
+  - name, version, title, icon, Menu entry
+  - its screens (entry points)
+  - status lines it adds to the status pane (e.g. `Logger · synced 14:05`)
+  - an optional background service (its own systemd unit, user `ogbpi`, with a
+    health contract as in §5)
+  - the `fo-ctl` commands it needs, and the kit version it was built for
+- Built as apps on the same kit: Photos, History, Alerts, System, Settings (view),
+  GPS logger, later Review and Location.
+- **Apps run inside the shell process, guarded:**
+  - an app is loaded only when opened; if it fails to load, its Menu entry is greyed
+    with the reason, and the shell carries on;
+  - an error in an app closes its screen, returns to Home, raises an amber alert
+    ("Photos app failed: reason") and is logged; 3 failures in 10 minutes disables
+    the app until restart (health FAILED);
+  - an app that **hangs** freezes the shell's heartbeat, so `fo-health` restarts
+    `fo-screen` (a few seconds) and marks that app suspect. Backups are never
+    affected: the screen is not in the backup path, and the Rust fallback screen
+    still shows the verdict.
+- **Widget kit:** apps draw only through the kit (bar rows, stat grid, lists,
+  thumbnail grid, buttons, double-tap confirm) and only in the status and action
+  panes. They cannot draw the top bar or nav, or bypass the lock.
+
+### App rules
+- An app never writes to the vault. It writes to its own folder on the boot card
+  data partition; anything for the vault goes through `fo-ctl publish` with a schema.
+- An app that needs the system to act gets a **new `fo-ctl` command** (L2); the
+  core is not changed for it.
+- Install over SSH: `ogbpi-app install <folder>` (in maintenance mode, as the OS is
+  read-only) checks the manifest, kit version and required `fo-ctl` commands, and
+  refuses if any is missing. Also `ogbpi-app list | disable | remove`. Removing an
+  app keeps its data folder until housekeeping or `--purge`.
+
+## 13. Still open
 See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
