@@ -1,0 +1,200 @@
+//! Block devices: probe, lock read-only, mount, unmount.
+//!
+//! The camera card is locked at block level (BLKROSET) and then mounted
+//! read-only, so nothing can write to it even by mistake. Note: the read-only
+//! flag can stay on a reader's device after the card is swapped, so a disk that
+//! becomes the vault is explicitly unlocked before it is mounted read-write.
+
+use std::ffi::CString;
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// What the core knows about a disk before deciding anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probe {
+    pub dev: PathBuf,
+    /// File-system type as reported by blkid, e.g. `exfat`, `vfat`, `ext4`.
+    pub fs_type: String,
+    /// Volume serial / file-system UUID (exFAT: `1A2B-3C4D`).
+    pub uuid: String,
+    /// Volume label: shown on screen only, never part of an ID.
+    pub label: String,
+    /// Size of the partition in bytes.
+    pub size: u64,
+}
+
+/// Probe a partition with blkid (reads the disk, never writes).
+pub fn probe(dev: &Path) -> io::Result<Probe> {
+    let out = Command::new("blkid").args(["-p", "-o", "export"]).arg(dev).output()?;
+    if !out.status.success() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "no file system found"));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let get = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
+            .unwrap_or("")
+            .to_string()
+    };
+    let fs_type = get("TYPE");
+    if fs_type.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "no file system found"));
+    }
+    Ok(Probe {
+        dev: dev.to_path_buf(),
+        fs_type,
+        uuid: get("UUID"),
+        label: get("LABEL"),
+        size: size_bytes(dev)?,
+    })
+}
+
+/// Partition size in bytes from sysfs.
+pub fn size_bytes(dev: &Path) -> io::Result<u64> {
+    let real = fs::canonicalize(dev)?;
+    let name = real.file_name().ok_or_else(|| io::Error::other("bad device"))?;
+    let s = fs::read_to_string(Path::new("/sys/class/block").join(name).join("size"))?;
+    Ok(s.trim().parse::<u64>().map_err(io::Error::other)? * 512)
+}
+
+const BLKROSET: libc::c_ulong = 0x125D;
+const BLKROGET: libc::c_ulong = 0x125E;
+
+/// Set or clear the kernel's read-only flag on a block device.
+pub fn set_readonly(dev: &Path, ro: bool) -> io::Result<()> {
+    let f = File::open(dev)?;
+    let v: libc::c_int = ro as libc::c_int;
+    if unsafe { libc::ioctl(f.as_raw_fd(), BLKROSET as _, &v) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if is_readonly(dev)? != ro {
+        return Err(io::Error::other("read-only flag did not change"));
+    }
+    Ok(())
+}
+
+pub fn is_readonly(dev: &Path) -> io::Result<bool> {
+    let f = File::open(dev)?;
+    let mut v: libc::c_int = 0;
+    if unsafe { libc::ioctl(f.as_raw_fd(), BLKROGET as _, &mut v) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(v != 0)
+}
+
+/// The whole disk a partition belongs to (`/dev/sda1` → `/dev/sda`), if any.
+pub fn parent_disk(dev: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(dev).ok()?;
+    let name = real.file_name()?.to_str()?.to_string();
+    let link = fs::canonicalize(Path::new("/sys/class/block").join(&name)).ok()?;
+    if !link.join("partition").exists() {
+        return None;
+    }
+    let parent = link.parent()?.file_name()?.to_str()?.to_string();
+    Some(PathBuf::from("/dev").join(parent))
+}
+
+/// Lock a camera card: the partition and its whole disk become read-only.
+pub fn lock_card(dev: &Path) -> io::Result<()> {
+    if let Some(disk) = parent_disk(dev) {
+        set_readonly(&disk, true)?;
+    }
+    set_readonly(dev, true)
+}
+
+/// Clear a read-only flag left on a reader's device before it is used as the vault.
+pub fn unlock_for_vault(dev: &Path) -> io::Result<()> {
+    if let Some(disk) = parent_disk(dev) {
+        set_readonly(&disk, false)?;
+    }
+    set_readonly(dev, false)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MountMode {
+    /// Camera cards, and any disk being inspected before a decision.
+    ReadOnly,
+    /// The vault only.
+    ReadWrite,
+}
+
+/// Mount a partition. Never executes anything from it.
+pub fn mount(dev: &Path, at: &Path, fs_type: &str, mode: MountMode) -> io::Result<()> {
+    fs::create_dir_all(at)?;
+    let src = CString::new(dev.as_os_str().as_bytes())?;
+    let dst = CString::new(at.as_os_str().as_bytes())?;
+    let ty = CString::new(fs_type)?;
+    let mut flags = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC | libc::MS_NOATIME;
+    if mode == MountMode::ReadOnly {
+        flags |= libc::MS_RDONLY;
+    }
+    let r = unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), ty.as_ptr(), flags, std::ptr::null()) };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Switch a mounted vault to read-only (used when unmounting hangs at shutdown,
+/// or when the vault needs repair).
+pub fn remount_readonly(at: &Path) -> io::Result<()> {
+    let dst = CString::new(at.as_os_str().as_bytes())?;
+    let flags = libc::MS_REMOUNT | libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC;
+    let r = unsafe {
+        libc::mount(
+            std::ptr::null(),
+            dst.as_ptr(),
+            std::ptr::null(),
+            flags,
+            std::ptr::null(),
+        )
+    };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn unmount(at: &Path) -> io::Result<()> {
+    let dst = CString::new(at.as_os_str().as_bytes())?;
+    if unsafe { libc::umount2(dst.as_ptr(), 0) } != 0 {
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() == Some(libc::EINVAL) {
+            return Ok(()); // not mounted
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Space used on a mounted file system, in bytes.
+pub fn used_bytes(at: &Path) -> io::Result<u64> {
+    let c = CString::new(at.as_os_str().as_bytes())?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((st.f_blocks - st.f_bfree) as u64 * st.f_frsize as u64)
+}
+
+/// Total size of the files under `DCIM/` (camera files), if any.
+pub fn camera_bytes(root: &Path) -> u64 {
+    fn walk(p: &Path) -> u64 {
+        let Ok(rd) = fs::read_dir(p) else { return 0 };
+        rd.flatten()
+            .map(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => walk(&e.path()),
+                Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+                _ => 0,
+            })
+            .sum()
+    }
+    let dcim = fs::read_dir(root)
+        .ok()
+        .and_then(|rd| rd.flatten().find(|e| e.file_name().eq_ignore_ascii_case("DCIM")));
+    dcim.map(|e| walk(&e.path())).unwrap_or(0)
+}
