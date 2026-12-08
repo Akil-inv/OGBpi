@@ -76,15 +76,37 @@ adapter on the Pi end. One of the Pi's free USB 2 ports is enough.
 
 ### Line format (one fix per line, UTF-8, `\n` terminated)
 ```
-<utc>,<lat>,<lon>,<alt_m>,<sats>,<hdop>,<temp_c>,<rh_pct>,<pressure_hpa>*<crc>
-2026-12-20T05:42:17Z,20.2253,79.3602,214.5,11,0.9,23.4,61,987.2*9F3A61C2
+<utc>,<src>,<lat>,<lon>,<alt_m>,<sats>,<hdop>,<temp_c>,<rh_pct>,<pressure_hpa>*<crc>
+2026-12-20T05:42:17Z,G,20.2253,79.3602,214.5,11,0.9,23.4,61,987.2*9F3A61C2
+2026-12-20T09:10:00Z,H,20.2310,79.3655,216.0,,,24.1,58,986.9*1B07C3D4
 ```
 - `utc`: ISO 8601, always UTC, second resolution.
+- `src`: `G` = live GPS fix; `H` = **held**: the GPS is asleep because the logger
+  is stopped, and this is the last live position repeated (see §5a); empty = no fix.
 - `lat`, `lon`: decimal degrees, 6 decimals _(tbd)_. Empty if no fix.
 - Weather fields may be empty if the sensor is absent.
 - `*<crc>`: **CRC-32C** of everything before the `*`, 8 hex digits.
-- Logging rate: 1 line per second when moving _(tbd: slower when stationary to save power and space)_.
+- Logging rate: 1 line per second when moving; 1 held line per minute when stopped (§5a).
 - A line with a bad CRC on the rig is **re-fetched**, never accepted.
+
+## 5a. Smart tracking (logger side)
+
+Goal: the GPS, the biggest power draw, runs only while the logger is moving.
+Assumes a **u-blox M10** GPS module and a **motion sensor (accelerometer)** in
+the logger (parts list in the logger project).
+
+| State | Entered when | GPS | Logging |
+|---|---|---|---|
+| **Moving** | Motion sensor wakes the logger, or GPS shows movement | On, 1 fix/s | `G` line every second |
+| **Stopped** | Moved less than ~20 m in ~3 min _(tbd)_ and motion sensor quiet | Off (keeps time and satellite data for a fast restart) | `H` line every minute, last live position |
+| **Waking** | Motion sensor triggers | On; fix in seconds if it slept under a few hours, longer after a long sleep | `H` lines until the first live fix, then `G` |
+| **Vibration, no movement** (jeep idling) | Motion while stopped but GPS shows no movement | Back off, wait longer before each recheck _(tbd)_ | `H` lines |
+
+- Weather fields are logged in every line in every state.
+- Without a motion sensor (fallback): while stopped, the GPS checks at growing
+  gaps (5, 15, 30 min _(tbd)_); the start of a drive may be missed.
+- Estimated battery life with M10 + motion sensor: about a week on the 2000 mAh
+  cell (6 h moving a day). **Estimate only:** to be measured with the FNB58.
 
 ## 6. Sync protocol (Bluetooth LE GATT)
 
@@ -128,7 +150,8 @@ The user never sees an IP address.
 2. Store GPX on the vault under `TRACKS/<logger-id>/` via `fo-ctl publish`
    (needs `publish` to allow the `TRACKS/` folder).
 3. Geotag: for each photo, photo time corrected by that camera's clock offset →
-   nearest track point within 2 minutes (no interpolation) → sightings → XMP
+   nearest track point within 2 minutes (no interpolation; `H` lines count as
+   track points, so photos taken while stopped are located) → sightings → XMP
    sidecar in the photo's session. Photos never modified.
 4. Order independent: photos dumped before the track get located when it arrives.
 5. Health contract: once a sync starts, everything in the logger's manifest is
@@ -160,7 +183,7 @@ matching runs afterwards in the background like photo scanning.
 ## 11. Open questions
 
 1. Confirm the logger case exposes a USB-C **data** port.
-2. Logging rate and stationary behaviour; advertising interval (logger battery life).
+2. Smart tracking thresholds (§5a) and advertising interval; confirm battery life with the FNB58.
 3. Storage size on the logger and its free-space policy.
 4. Number of rigs per logger and loggers per rig.
 5. Whether the logger has an LED (to confirm pairing to the user).
