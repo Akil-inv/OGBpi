@@ -77,7 +77,7 @@ The split is by role:
 | Folder test mode (`--card-dir/--vault-dir`) | L1 |
 | Re-verify (full independent second read) | L1, triggered via L2 |
 | **Control** | |
-| `fo-ctl`: re-verify, flight on/off/restore, shutdown [force], publish outputs, answer, config schema/apply | L2 |
+| `fo-ctl`: re-verify, flight on/off/restore, shutdown [force], publish outputs, answer, set owner, config schema/apply | L2 |
 | Config page (web, SSH-only) | L4 |
 | Flight mode restored at boot | L0 unit calling L2 |
 | **Health and housekeeping** | |
@@ -369,14 +369,69 @@ and which vaults hold its folder.
 - **Folders on the vault stay neutral** (no user in the path), so correcting a
   wrong owner is a new record, never a file move. At home the NAS copy files each
   card folder under its owner.
-- How a new card gets its owner: **open** (active user, or ask "Whose card?").
+- How a new card gets its owner: chosen on screen from its photos (below).
+
+### Card owner: chosen on screen from the photos
+- When a new card is backing up, the screen shows thumbnails of its photos as
+  they land on the vault (from the verified vault copies, never from the card),
+  with the user profiles as buttons. The user touches a profile to file the card
+  under that person.
+- **The backup never waits for this.** Until someone taps, the card is
+  "Unassigned" and the screen keeps a reminder. The owner can be set or
+  corrected later; it is a new record in `owner.json`, never a file move.
+- A known card keeps its owner; no question.
+
+### Backup run
+**Before writing anything**
+1. Queue: one card at a time; others show "waiting".
+2. Lock the card: `blockdev --setro`, then a read-only mount. Failure → red "Can't read card".
+3. Freeze background work (shot checks, thumbnail jobs).
+4. Pre-flight: vault mounted read-write, marker OK; log `get_throttled` and CPU temperature.
+5. Scan the card: every file and folder, nothing filtered, with size and
+   modification time. An unreadable folder → red (everything can't be guaranteed).
+6. Plan: a file is skipped only if it is in `verified.txt`, its vault copy
+   exists, and size and time match (2 s tolerance for FAT). Everything else is copied.
+7. **Space check:** if the plan needs more than (vault free − `VAULT_RESERVE_GB`),
+   refuse before writing anything: red "Vault full: needs 84 GB, has 40 GB".
+
+**Copy (two stages at the same time)**
+
+8. Stage A, read once: card → `.<name>.fo-part` on the vault, xxh128 in the same
+   pass, fsync. The card's modification time is kept.
+9. Stage B, prove it: read the `.fo-part` back bypassing the page cache, hash,
+   compare. Match → atomic rename, then append to `verified.txt` and the manifest
+   (each fsynced). Mismatch → remove the `.fo-part`, copy once more from the card.
+   Stage A works on file N+1 while stage B checks file N.
+10. **CARD DONE:** when stage A has read the last byte, the card is unmounted and
+    the screen goes amber "CARD DONE – you can remove it".
+
+**Verdict**
+
+11. Green only if every file found in step 5 is in `verified.txt`, with zero errors.
+12. Wrap-up: power flags (a dip is a warning, not red), run log, history line,
+    manifest, LED, `status.json`, unfreeze background work.
+
+### Backup run policies
+| Situation | Policy |
+|---|---|
+| **Same file name, different content** (card file differs from the verified vault copy) | Never overwrite. Save the new version next to it as `DSC_0001~2.NEF` and raise an **amber alert** |
+| **Some files fail** | **Finish all the other files**, then red with the failed names. Failed files go on the card's **recon list** (`.offload/recon.json`, also shown on screen and in `health.html`). The next time that card is inserted, recon files are retried first. The card stays "DO NOT FORMAT" until its recon list is empty |
+| **Vault space** | `VAULT_RESERVE_GB` (default 10 GB, a setting) is never written into, so the vault is never filled to the brim. The vault-space indicator is always on screen: **red** when the card has more to write than the vault can take above the reserve; amber when the space forecast says it will soon. The core also checks during the run and stops red if free space falls to the reserve |
+
+**Interruptions**
+| Event | Result |
+|---|---|
+| Card pulled during stage A | Red "Card removed". Files already verified stay verified; reinserting continues |
+| Read-back fails after the card was removed | That file goes on the recon list: "Re-insert card to finish" |
+| Vault pulled | Red. When the vault returns it is re-adopted and the card retried |
+| Power cut | Next run: leftover `.fo-part` files are removed (the only removal on the vault), a torn last line in `verified.txt` is ignored, and those files are copied again |
 
 ### Vault layout
 ```
 VAULT/
   .ogbpi/vault.json
   DUMPS/<first-seen date>_<label>_<short card ID>/   card files, exactly as on the card
-    .offload/verified.txt, manifest.xxh128, owner.json
+    .offload/verified.txt, manifest.xxh128, owner.json, recon.json
   _logs/history.tsv, runs/<run log>, health.html, health.log
 ```
 
@@ -416,8 +471,6 @@ on the NAS; the vault is then reformatted and reused.
 See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
-- **New card owner:** active user shown on the home screen (tap to switch), or ask "Whose card?" when more than one user exists.
-- **Backup run policies:** changed file with the same name (`~2` copy + amber alert?), partial failure (finish the rest, then red?), vault too full (refuse before writing?).
 - **Home check (proposed P1):** a small script, run on the Mac or NAS, that checks the NAS copy against the `.xxh128` manifests and answers "all N files present and identical: safe to format the vault".
 - **Questions when the screen app is dead:** should the Rust fallback screen also show the question (left half Vault, right half Camera card)? Proposed, not yet agreed.
 - **Desk test:** format a card in each camera and confirm the card ID changes (expected by the filesystem standard; verified, not assumed).
