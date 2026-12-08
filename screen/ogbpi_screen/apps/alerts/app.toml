@@ -1,0 +1,7 @@
+name = "alerts"
+title = "Alerts"
+version = "1.0"
+icon = "bell"
+menu = true
+kit = 1
+commands = ["dismiss"]

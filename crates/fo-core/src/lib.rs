@@ -12,6 +12,9 @@ pub mod config;
 pub mod core;
 pub mod disk;
 pub mod engine;
+pub mod fallback;
+#[rustfmt::skip]
+pub mod fallback_font;
 pub mod flight;
 pub mod fsutil;
 pub mod health;

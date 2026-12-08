@@ -1,0 +1,8 @@
+name = "photos"
+title = "Photos"
+version = "1.0"
+icon = "photos"
+menu = true
+kit = 1
+# Sessions → grid → viewer (S10–S12). Reads the vault only; previews cached on the boot card.
+commands = ["set-owner"]

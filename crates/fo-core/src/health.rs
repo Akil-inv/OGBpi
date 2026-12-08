@@ -220,6 +220,82 @@ impl Health {
     }
 }
 
+// ---- boot card housekeeping -------------------------------------------------------
+
+/// Thumbnail cache cap on the boot card data partition.
+pub const THUMB_CAP: u64 = 4_000_000_000;
+/// Logs on the boot card are rotated (one old copy kept) above this size.
+pub const LOG_CAP: u64 = 20_000_000;
+
+fn files_under(dir: &Path, out: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
+    let Ok(d) = fs::read_dir(dir) else { return };
+    for e in d.flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if m.is_dir() {
+            files_under(&e.path(), out);
+        } else if m.is_file() {
+            out.push((e.path(), m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)));
+        }
+    }
+}
+
+/// Boot card housekeeping (never the vault): cap the thumbnail cache (oldest
+/// first, regenerable), rotate big logs, and report free space.
+/// Returns (state, reason) for the "bootcard" component.
+pub fn housekeep(data_dir: &Path) -> (&'static str, String) {
+    let mut thumbs = Vec::new();
+    files_under(&data_dir.join("screen/thumbs"), &mut thumbs);
+    let total: u64 = thumbs.iter().map(|t| t.1).sum();
+    if total > THUMB_CAP {
+        thumbs.sort_by_key(|t| t.2);
+        let mut size = total;
+        for (p, n, _) in thumbs {
+            if size <= THUMB_CAP * 8 / 10 {
+                break;
+            }
+            if fs::remove_file(&p).is_ok() {
+                size -= n;
+            }
+        }
+    }
+    for log in ["core.log", "fo-ctl.log", "health.log"] {
+        let p = data_dir.join(log);
+        if fs::metadata(&p).map(|m| m.len() > LOG_CAP).unwrap_or(false) {
+            let _ = fs::rename(&p, data_dir.join(format!("{log}.1")));
+        }
+    }
+    let c = std::ffi::CString::new(data_dir.as_os_str().as_encoded_bytes()).unwrap_or_default();
+    let mut sv: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut sv) } != 0 || sv.f_blocks == 0 {
+        return ("OK", String::new());
+    }
+    let free = sv.f_bavail as f64 / sv.f_blocks as f64;
+    if free < 0.10 {
+        (
+            "FAILED",
+            format!("boot card data {:.0}% free: shot checks pause", free * 100.0),
+        )
+    } else if free < 0.20 {
+        ("DEGRADED", format!("boot card data {:.0}% free", free * 100.0))
+    } else {
+        ("OK", String::new())
+    }
+}
+
+impl Health {
+    /// Record the boot card state (from `housekeep`).
+    pub fn set_bootcard(&mut self, state: &'static str, reason: String, now: u64) {
+        self.set("bootcard", state, reason, now);
+    }
+
+    pub fn screen_failed(&self) -> Option<String> {
+        self.components
+            .get("screen")
+            .filter(|c| c.state == "FAILED")
+            .map(|c| c.reason.clone())
+    }
+}
+
 /// The real systemd, through `systemctl` and `journalctl`.
 pub struct Systemd;
 

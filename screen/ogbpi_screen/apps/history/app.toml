@@ -1,0 +1,7 @@
+name = "history"
+title = "History"
+version = "1.0"
+icon = "history"
+menu = true
+kit = 1
+commands = []

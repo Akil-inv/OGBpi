@@ -1,0 +1,7 @@
+name = "system"
+title = "System"
+version = "1.0"
+icon = "memory"
+menu = true
+kit = 1
+commands = []

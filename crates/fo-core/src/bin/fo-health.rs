@@ -12,9 +12,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use fo_core::core::now;
+use fo_core::health::housekeep;
 use fo_core::health::{default_watched, Health, Systemd};
 use fo_core::server::{self, PROTOCOL};
-use fo_core::{fsutil, sd};
+use fo_core::{fallback, fsutil, sd};
 use serde_json::json;
 
 fn arg(args: &[String], k: &str) -> Option<String> {
@@ -31,6 +32,7 @@ fn main() {
     let mut h = Health::new(&run.join("hb"), default_watched());
     // Events already in <data>/health.log (pending ones are resent to the core until accepted).
     let mut logged = 0;
+    let mut last_housekeeping = 0u64;
     sd::notify("READY=1");
     loop {
         let status = server::request(&sock, &json!({"v": PROTOCOL, "cmd": "status"}))
@@ -38,6 +40,20 @@ fn main() {
             .filter(|r| r["ok"] == true)
             .map(|r| r["result"].clone());
         h.check(&Systemd, status.as_ref(), now());
+        // Boot card housekeeping: at start and daily.
+        if now().saturating_sub(last_housekeeping) > 24 * 3600 {
+            let (state, reason) = housekeep(&data);
+            h.set_bootcard(state, reason, now());
+            last_housekeeping = now();
+        }
+        // The screen app is dead: draw the fallback screen (S16) so the verdict is never lost.
+        let failed = h.screen_failed();
+        if let Some(reason) = &failed {
+            let frame = fallback::compose(status.as_ref(), reason);
+            for fb in fallback::framebuffers() {
+                let _ = fallback::show(&fb, &frame);
+            }
+        }
 
         for e in &h.pending[logged..] {
             let _ = fsutil::append_line_durable(&data.join("health.log"), e);
@@ -56,6 +72,10 @@ fn main() {
             logged = h.pending.len();
         }
         sd::notify("WATCHDOG=1");
-        std::thread::sleep(every);
+        std::thread::sleep(if failed.is_some() {
+            Duration::from_secs(2)
+        } else {
+            every
+        });
     }
 }

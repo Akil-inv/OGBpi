@@ -1,0 +1,237 @@
+"""Screen tests: every safety screen renders from a status, taps do the right thing,
+and PNG snapshots are written to screen/tests/snapshots/ for a look by eye."""
+
+import io
+import os
+import struct
+import time
+import urllib.request
+
+import fixtures
+import pytest
+from PIL import Image
+
+from ogbpi_screen import outputs, thumbs
+from ogbpi_screen.shell import Shell
+from ogbpi_screen.thumbs import Cache
+
+APPS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ogbpi_screen", "apps")
+SNAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "snapshots")
+
+
+class FakeGate:
+    def __init__(self, reply=None):
+        self.calls = []
+        self.reply = reply or {"ok": True, "result": {}}
+
+    def call(self, cmd, **args):
+        self.calls.append((cmd, args))
+        return self.reply
+
+
+@pytest.fixture
+def vault(tmp_path):
+    root = tmp_path / "vault"
+    fixtures.make_vault(str(root))
+    return str(root)
+
+
+def make_shell(tmp_path, gate=None):
+    return Shell(gate or FakeGate(), Cache(str(tmp_path / "thumbs")), APPS, str(tmp_path),
+                 clock=lambda: ("IST", "14:32"))
+
+
+def pixel(sh, x, y):
+    return sh.canvas.final().getpixel((x, y))
+
+
+def test_every_screen_renders_and_is_snapshotted(tmp_path, vault):
+    os.makedirs(SNAP, exist_ok=True)
+    for name, st in fixtures.scenarios(vault).items():
+        sh = make_shell(tmp_path)
+        sh.update(st)
+        img = sh.render().final()
+        assert img.size == (480, 320)
+        img.save(os.path.join(SNAP, f"{name}.png"))
+
+
+def test_verdict_colours_come_from_the_core(tmp_path, vault):
+    sc = fixtures.scenarios(vault)
+    sh = make_shell(tmp_path)
+    sh.update(sc["S07-verified"])
+    sh.render()
+    r, g, b = pixel(sh, 4, 200)
+    assert g > r and g > b, "green background"
+    sh = make_shell(tmp_path)
+    sh.update(sc["S08-failed"])
+    sh.render()
+    r, g, b = pixel(sh, 4, 200)
+    assert r > g and r > b, "red background"
+
+
+def test_vault_answer_needs_double_tap(tmp_path):
+    gate = FakeGate()
+    sh = make_shell(tmp_path, gate)
+    sh.update(fixtures.scenarios()["S03-question"])
+    sh.render()
+    sh.tap(390, 170)            # Vault: arms only
+    assert gate.calls == []
+    sh.render()
+    sh.tap(390, 170)            # again: confirmed
+    assert gate.calls == [("answer", {"id": 1, "choice": "vault", "confirm": True})]
+    sh.render()
+    sh.tap(390, 100)            # Camera card: one tap
+    assert gate.calls[-1] == ("answer", {"id": 1, "choice": "camera", "confirm": False})
+
+
+def test_double_tap_runs_out(tmp_path):
+    gate = FakeGate()
+    sh = make_shell(tmp_path, gate)
+    sh.update(fixtures.scenarios()["S01-home"])
+    sh.render()
+    sh.tap(440, 290)  # Power
+    sh.armed_at -= 5
+    sh.render()
+    sh.tap(440, 290)  # too late: arms again, no shutdown
+    assert gate.calls == []
+
+
+def test_shutdown_and_flight_double_tap(tmp_path):
+    gate = FakeGate({"ok": True, "result": {"vault_closed": True}})
+    sh = make_shell(tmp_path, gate)
+    sh.update(fixtures.scenarios()["S01-home"])
+    sh.render()
+    flight_chip = next(t for t in sh.canvas.taps if t[4] == ("arm", "flight"))
+    fx, fy = (flight_chip[0] + flight_chip[2]) / 2, 15
+    sh.tap(fx, fy)
+    sh.render()
+    sh.tap(fx, fy)
+    assert gate.calls[-1] == ("flight", {"mode": "on"})
+    sh.render()
+    sh.tap(440, 290)
+    sh.render()
+    sh.tap(440, 290)
+    assert gate.calls[-1] == ("shutdown", {"force": True})
+    sh.render()
+    assert sh.shutting == {"vault_closed": True}
+
+
+def test_locked_while_copying_owner_picker_works(tmp_path, vault):
+    gate = FakeGate()
+    sh = make_shell(tmp_path, gate)
+    sh.update(fixtures.scenarios(vault)["S04-copying"])
+    sh.render()
+    assert sh.canvas.hit(440, 240) is None, "Photos locked"
+    assert sh.canvas.hit(350, 290) is None, "Menu locked"
+    sh.tap(380, 140)  # first profile
+    assert gate.calls[-1][0] == "set-owner"
+    assert gate.calls[-1][1]["user"] == "Akilan"
+    assert gate.calls[-1][1]["session"] == "2026-12-20_0614_NIKON-Z-8_1A2B3C4D"
+
+
+def test_events_bring_the_live_view_back(tmp_path, vault):
+    sc = fixtures.scenarios(vault)
+    sh = make_shell(tmp_path)
+    sh.update(sc["S01-home"])
+    sh.render()
+    sh.open_app("history")
+    assert sh.view == "history"
+    sh.update(sc["S04-copying"])
+    assert sh.view is None
+    sh.update(sc["S07-verified"])
+    c = sh.render()
+    assert c.hit(350, 240) == ("nav", "home")
+    sh.tap(350, 240)  # Home: verdict seen
+    sh.render()
+    assert sh.view is None
+
+
+def test_photos_browse(tmp_path, vault):
+    sh = make_shell(tmp_path)
+    sh.update(fixtures.scenarios(vault)["S01-home"])
+    sh.render()
+    sh.tap(440, 240)  # Photos
+    assert sh.view == "photos"
+    sh.render()
+    sh.act(("app", "open", 0))
+    sh.render()
+    sh.tap(40, 90)  # first thumbnail
+    app = sh.apps["photos"].instance
+    assert app.mode == "viewer"
+    sh.render()
+    sh.tap(470, 100)
+    assert app.index == 1
+    sh.tap(240, 160)
+    assert app.mode == "grid"
+    # A file that left the vault is not drawn.
+    os.remove(os.path.join(vault, app.session, app.files[2]))
+    assert sh.thumb(os.path.join(vault, app.session, app.files[2])) is None
+
+
+def test_failing_app_is_contained(tmp_path, vault):
+    sh = make_shell(tmp_path)
+    sh.update(fixtures.scenarios(vault)["S01-home"])
+    sh.render()
+    sh.open_app("history")
+
+    def boom(c):
+        raise RuntimeError("boom")
+
+    for _ in range(3):
+        sh.open_app("history")
+        sh.apps["history"].instance.draw = boom
+        c = sh.render()
+        assert sh.view is None and c.hit(350, 240) == ("nav", "home"), "back on Home"
+    assert sh.apps["history"].disabled
+    assert any("History app failed" in a["text"] for a in sh.local_alerts)
+
+
+def test_rgb565():
+    im = Image.new("RGB", (2, 1))
+    im.putpixel((0, 0), (255, 0, 0))
+    im.putpixel((1, 0), (0, 0, 255))
+    assert outputs.rgb565(im) == struct.pack("<HH", 0xF800, 0x001F)
+
+
+def _fake_nef(path, jpeg):
+    """Little-endian TIFF with a SubIFD holding a JPEG preview, like a NEF."""
+    ifd0_off = 8
+    sub_off = ifd0_off + 2 + 12 + 4
+    data_off = sub_off + 2 + 24 + 4
+    b = b"II*\0" + struct.pack("<I", ifd0_off)
+    b += struct.pack("<H", 1) + struct.pack("<HHII", 0x014A, 4, 1, sub_off) + struct.pack("<I", 0)
+    b += struct.pack("<H", 2) + struct.pack("<HHII", 0x0201, 4, 1, data_off) + \
+        struct.pack("<HHII", 0x0202, 4, 1, len(jpeg)) + struct.pack("<I", 0)
+    open(path, "wb").write(b + jpeg)
+
+
+def test_raw_preview_is_found(tmp_path):
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 200), (10, 200, 30)).save(buf, "JPEG")
+    p = tmp_path / "DSC_0001.NEF"
+    _fake_nef(str(p), buf.getvalue())
+    im = thumbs.make(str(p), (192, 128))
+    assert im is not None and im.width <= 192
+    assert im.getpixel((5, 5))[1] > 150
+
+
+def test_mirror_needs_the_one_time_code():
+    m = outputs.Mirror(0, "123456", host="127.0.0.1")
+    port = m.server.server_address[1]
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(base + "/")
+        assert e.value.code == 403
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+        assert opener.open(base + "/?code=123456").status == 200
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.build_opener(urllib.request.HTTPCookieProcessor()).open(base + "/?code=123456")
+        m.show(Image.new("RGB", (480, 320), (1, 2, 3)))
+        r = opener.open(base + "/frame?after=0")
+        assert r.headers["Content-Type"] == "image/png"
+        opener.open(urllib.request.Request(base + "/tap", data=b"100,200", method="POST"))
+        assert m.taps.get(timeout=1) == (100, 200)
+    finally:
+        m.stop()
+    _ = time
