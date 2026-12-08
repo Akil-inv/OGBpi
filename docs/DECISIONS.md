@@ -230,7 +230,7 @@ first time; automatic after that.
 | # | Check | Result |
 |---|---|---|
 | 1 | Known vault (marker + matching filesystem UUID)? | **Adopted automatically** (boot, loose cable, UAS drop-out, no screen needed) |
-| 2 | Known camera card (UUID remembered from an earlier answer)? | **Camera card.** Waits for a vault ("Insert the vault"), then backs up |
+| 2 | Known camera card (card ID in the registry)? | **Camera card.** Waits for a vault ("Insert the vault"), then backs up |
 | 3 | Anything else | **Ask the user**: Vault or Camera card |
 
 This covers the two real situations: a card arrives before any vault, and the
@@ -253,6 +253,29 @@ likely answer; the user decides.
 - Both arrive together with no vault active (e.g. power-on with a new vault and a
   card): two questions, shown one after the other.
 
+### Camera card identity
+
+Camera-agnostic: the code never depends on a camera make or model.
+
+**Card ID = filesystem type + volume serial number + partition size in bytes.**
+- The volume serial is part of the exFAT/FAT standard and is written anew by
+  every format, on any camera or computer. Linux reports it as the filesystem UUID.
+- Type and size make an accidental match between two cards' serials harmless.
+- The volume label is **not** part of the ID (it can be renamed without
+  formatting); it is shown on screen only.
+- Same ID = same card format: the process continues (only new files copied).
+  Formatted card = new ID = new card, new folder.
+
+**Card registry** (boot card): card ID, label, size, first seen, last backup,
+and which vaults hold its folder.
+
+| Vault active? | Card ID known? | What happens |
+|---|---|---|
+| Yes | Yes | Continue: only new files are copied and verified |
+| Yes | No | **Camera card.** Registered, full backup. No question |
+| No | Yes | Camera card. Waits: "Insert the vault" |
+| No | No | **Ask the user**: Vault or Camera card |
+
 ### Asking the user (core ↔ screen)
 1. The core posts a **question** in `status.json`: question ID, disk name, label,
    size, camera-file total, options, indicator. The disk name flashes on screen.
@@ -264,8 +287,8 @@ likely answer; the user decides.
 5. **Disk pulled before an answer:** the question is cancelled; a late tap is
    rejected (ID no longer open).
 6. **Answers are remembered**, so each disk is asked about once:
-   Vault → marker written on the disk; Camera card → its UUID stored on the boot
-   card (nothing is ever written to a card).
+   Vault → marker written on the disk; Camera card → its card ID stored in the
+   registry on the boot card (nothing is ever written to a card).
 7. **Every answer is logged** (when, which disk, which option, which indicator was shown).
 
 - `VAULT_MIN_SIZE` (default 512 GB) only sets the suggestion.
@@ -352,6 +375,7 @@ list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
 - **Home check (proposed P1):** a small script, run on the Mac or NAS, that checks the NAS copy against the `.xxh128` manifests and answers "all N files present and identical: safe to format the vault".
 - **Questions when the screen app is dead:** should the Rust fallback screen also show the question (left half Vault, right half Camera card)? Proposed, not yet agreed.
+- **Desk test:** format a card in each camera and confirm the card ID changes (expected by the filesystem standard; verified, not assumed).
 - Benchmark on the Pi: copy speed, start times, screen redraw (confirms §1's estimates).
 - The bash prototype in `prototype/` (built from the 6 Dec doc before the
   handover): discard, or keep as reference.
