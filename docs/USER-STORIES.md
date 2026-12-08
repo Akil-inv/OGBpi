@@ -107,12 +107,48 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 | S17 | **Review** (later) | Burst, flags, best frame | KEEP / REJECT, reject flagged in burst | none |
 | S18 | **System** | CPU temperature and trend, slowing-down-to-cool flag, power dips, fan, card read and vault write MB/s vs expected, USB link mode, uptime | Nav | Temperature, speed gauges |
 | S19 | **Location** (later, with geotag) | Session/sighting location and source (camera GPS, track, place list) | Pick place, fix clock offset, re-match | none |
+| S20 | **Menu** | List of every screen | Open any | none |
+| S21 | **Settings (view only)** | Current settings and users | none (editing is on the config page) | none |
 | — | **Config page** (web, SSH only, not the screen) | Users (add, rename, remove), settings | Save through `fo-ctl` checks | none |
 | — | **PhotoVault on TV** (later, P2) | Full-screen browser on HDMI over Tailscale | TV remote / phone | none |
 
 Top bar on every screen (except S12 and S15): vault free, flight ✈, alerts count,
 zone and time, and a **temperature chip** that appears only when the rig is warm
 (amber) or slowing down to cool (red). Tapping it opens S18.
+
+## Navigation model
+
+The screen is **event-driven when something happens, and free to browse otherwise.**
+
+- **Live screens** (driven by events): Ready, Insert the vault, Disk question,
+  Copying, Card done, Re-verifying, Verdict.
+- **Browse screens** (driven by the user): Photos, History, Alerts, System,
+  Settings (view only), Location (later), About.
+
+Rules:
+1. **Every screen is reachable from every other** through the nav and the Menu.
+2. **Events that need the user take over at once**, even while browsing: disk
+   question, Card done, verdict (green, red, vault full).
+3. **Progress updates don't take over.** While browsing during a run, a **live
+   chip** in the top bar shows it ("Copying 63%"); tapping it returns to the live screen.
+4. **Live is always one tap away:** the live chip, or Home in the nav.
+5. **Back to live after 2 minutes without a touch** while browsing
+   (`SCREEN_BROWSE_TIMEOUT_MIN`, a setting).
+6. **A takeover loses nothing:** Back returns to where the user was browsing.
+
+Nav (2×2, proposed):
+
+| Button | Opens |
+|---|---|
+| **Home** | The live screen |
+| **Photos** | Sessions → grid → viewer; History as a tab |
+| **Menu** | Everything: Photos, History, Alerts, System, Settings (view), Re-verify, Flight, Shut down, About |
+| **Power** | Shut down (double-tap) |
+
+- **Flight** is in the Menu; the ✈ chip in the top bar always shows its state and
+  toggles it (double-tap).
+- **Re-verify** is in the Menu, and also an action on the verdict screens when the
+  card is still in.
 
 ## Story → screen map
 
@@ -160,9 +196,6 @@ zone and time, and a **temperature chip** that appears only when the rig is warm
 ## Open for the owner
 1. Missing stories?
 2. Phase: is anything marked T not needed for the trip, or anything marked L needed?
-3. **System screen (S18):** reached by tapping the temperature chip, or from
-   Alerts. Does it need its own nav button?
-4. Nav: four buttons today (History, Re-verify, Flight, Shut down). The stories add
-   **Photos** (S10–S12) and **Alerts** (S14). Proposal: nav = **Photos, Re-verify,
-   Flight, Shut down**; History becomes a tab inside Photos; Alerts open by tapping
-   the alert count in the top bar.
+3. Nav: **Home, Photos, Menu, Power**, with Flight and Re-verify in the Menu
+   (Flight also on the ✈ chip). OK?
+4. Back to live after **2 minutes** without a touch while browsing. OK?
