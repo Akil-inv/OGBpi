@@ -656,6 +656,7 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
 ### Network and security
 - SSH key-only; password login off.
 - Firewall: all inbound blocked except SSH (the P1 web page adds its port later).
+- **Screen mirror (testing only)** opens its own port only while it is on (see §12).
 - **Bluetooth off** (service disabled). Turned on only if a later feature needs it.
 - Network priorities (P1): Opal > phone hotspot > home Wi-Fi > fallback hotspot
   "FieldBackup" after ~30 s.
@@ -752,6 +753,16 @@ Owns everything that must always work:
 - **Widget kit:** apps draw only through the kit (bar rows, stat grid, lists,
   thumbnail grid, buttons, double-tap confirm) and only in the status and action
   panes. They cannot draw the top bar or nav, or bypass the lock.
+
+### Screen mirror (testing only)
+For desk tests without the real screen: the shell also shows the live screen
+in a tablet's browser over Wi-Fi and takes taps from it.
+- **Off by default.** Turned on over SSH (`ogbpi-maint mirror on`), which prints a
+  one-time code to open the page. **Off again at every reboot**, and off while
+  flight mode is on.
+- Same screens and same code as the real screen; a tap on the tablet is handled
+  exactly like a touch. Works alongside the real screen or HDMI.
+- Local network only, never over the internet.
 
 ### App rules
 - An app never writes to the vault. It writes to its own folder on the boot card
