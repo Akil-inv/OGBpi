@@ -370,21 +370,17 @@ and which vaults hold its folder.
   wrong owner is a new record, never a file move.
 - How photos get their owner: chosen on screen at each insert (below).
 
-### Photo owner: one tap per insert
-A card can be used by one person and then another (different sessions), so the
-owner is set **per insert**, not per card.
-
-- **Each insert is a batch:** the files new since that card's last backup.
-- **On insert** the screen shows the batch's photos (from the verified vault
-  copies, never from the card) with the user profiles as buttons. One tap files
-  the whole batch under that person.
-- **Mixed photos within one batch** are not handled on the rig; they are sorted
-  on the NAS.
-- **The backup never waits for this.** An unanswered batch is "Unassigned" and the
-  screen keeps a reminder. The owner can be set or corrected later.
-- **Recorded** as append-only entries in `.offload/owner.json` (batch → owner, when
-  set). A correction is a new entry; files never move.
-- At home, the NAS copy (or the P2 sync) files each batch under its owner.
+### Batches and photo owner
+- **Every insert with new files creates a new batch folder** on the vault holding
+  only those new files, with the card's folder structure kept. No new files → no
+  folder, just green.
+- **Owner is per batch folder:** on insert the screen shows the batch's photos
+  (from the verified vault copies, never from the card) with the profile buttons;
+  one tap sets the owner. Recorded append-only in the batch's `.offload/owner.json`.
+  The backup never waits; an unanswered batch is "Unassigned" with a reminder.
+- Mixed photos within one batch are sorted on the NAS, not on the rig.
+- What counts as "new" is decided per card from the card ledger
+  (`.ogbpi/cards/<card ID>/verified.txt`), so earlier batches are never copied again.
 
 ### Backup run
 **Before writing anything**
@@ -394,8 +390,8 @@ owner is set **per insert**, not per card.
 4. Pre-flight: vault mounted read-write, marker OK; log `get_throttled` and CPU temperature.
 5. Scan the card: every file and folder, nothing filtered, with size and
    modification time. An unreadable folder → red (everything can't be guaranteed).
-6. Plan: a file is skipped only if it is in `verified.txt`, its vault copy
-   exists, and size and time match (2 s tolerance for FAT). Everything else is copied.
+6. Plan: a file is skipped only if it is in the card ledger (`verified.txt`), its
+   vault copy exists, and size and time match (2 s tolerance for FAT). Everything else is copied.
 7. **Space check:** if the plan needs more than (vault free − `VAULT_RESERVE_GB`),
    refuse before writing anything: red "Vault full: needs 84 GB, has 40 GB".
 
@@ -419,8 +415,8 @@ owner is set **per insert**, not per card.
 ### Backup run policies
 | Situation | Policy |
 |---|---|
-| **Same file name, different content** (card file differs from the verified vault copy) | Never overwrite. Save the new version next to it as `DSC_0001~2.NEF` and raise an **amber alert** |
-| **Some files fail** | **Finish all the other files**, then red with the failed names. Failed files go on the card's **recon list** (`.offload/recon.json`, also shown on screen and in `health.html`). The next time that card is inserted, recon files are retried first. The card stays "DO NOT FORMAT" until its recon list is empty |
+| **Same file name, different content** (card file differs from its verified copy) | Copied into the new batch folder, so it can't clash. **Amber alert**, since it is unusual |
+| **Some files fail** | **Finish all the other files**, then red with the failed names. Failed files go on the card's **recon list** (`.ogbpi/cards/<card ID>/recon.json`, also shown on screen and in `health.html`). The next time that card is inserted, recon files are retried first and land in that insert's batch folder. The card stays "DO NOT FORMAT" until its recon list is empty |
 | **Vault space** | `VAULT_RESERVE_GB` (default 10 GB, a setting) is never written into, so the vault is never filled to the brim. The vault-space indicator is always on screen: **red** when the card has more to write than the vault can take above the reserve; amber when the space forecast says it will soon. The core also checks during the run and stops red if free space falls to the reserve |
 
 **Interruptions**
@@ -435,8 +431,10 @@ owner is set **per insert**, not per card.
 ```
 VAULT/
   .ogbpi/vault.json
-  DUMPS/<first-seen date>_<label>_<short card ID>/   card files, exactly as on the card
-    .offload/verified.txt, manifest.xxh128, owner.json, recon.json
+  .ogbpi/cards/<card ID>/verified.txt, recon.json    per card: what is already safe
+  DUMPS/<YYYY-MM-DD_HHMM>_<label>_<short card ID>/   one folder per insert (batch)
+    DCIM/...                                         only the new files, card structure kept
+    .offload/manifest.xxh128, owner.json
   _logs/history.tsv, runs/<run log>, health.html, health.log
 ```
 
