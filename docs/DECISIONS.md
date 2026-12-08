@@ -119,7 +119,7 @@ The split is by role:
 | Area | Decision |
 |---|---|
 | Code layout | One Cargo workspace: shared core crate (status schema, config, journals, upload-rule types) + programs `fo-engine`, `fo-ctl`, `fo-health`. Python package for screen, checks, geotag |
-| Source of truth | Plain, append-only files on the vault per card folder: `verified.txt`, `.xxh128` manifests, check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
+| Source of truth | Plain, append-only files on the vault: per-card ledger (`verified.txt`, `recon.json`) and per-batch `.xxh128` manifests and `owner.json`, plus check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
 | Fast lookups | SQLite index on the boot card data partition. Always rebuildable from the vault files |
 | How parts talk | `status.json` (versioned schema), heartbeat files, journals. Requests only through `fo-ctl`. No network sockets on the rig |
 | Config | One TOML setup file (`ogbpi.toml`): users and settings, read-only to the core and L3. Shot-check thresholds live in config, so tuning doesn't need code changes |
