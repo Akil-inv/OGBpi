@@ -7,6 +7,17 @@ Status: decisions only. No v2 code has been written yet.
 
 ---
 
+## 0. Names used in this file
+
+| Name | What it is | Role |
+|---|---|---|
+| **Boot card** | The microSD in the Pi | OS + 16 GB data partition (index, check results, thumbnails, marks waiting to publish, run history) |
+| **Vault** | The NVMe SSD in the GeIL enclosure | Swappable transit buffer for backups. Its contents eventually move to the NAS |
+| **Camera card** | CFexpress / XQD / SD in the card reader | Read-only source. Never written to |
+| **NAS** | Home server running PhotoVault | The permanent library |
+
+---
+
 ## 1. Language split
 
 Speed comes from the design (single read of the card, large I/O, copy and
@@ -28,13 +39,13 @@ The split is by role:
 | Layer | What it is | Runs as | Language |
 |---|---|---|---|
 | **L0 System** | udev, systemd units, `config.txt`, NetworkManager, partitions, install | n/a | Config files + bash (install only) |
-| **L1 Core** | Anything that touches the card, writes to the SSD, or decides green/red; health watcher; housekeeping | root | **Rust** |
+| **L1 Core** | Anything that touches the camera card, writes to the vault, or decides green/red; health watcher; housekeeping | root | **Rust** |
 | **L2 Gate** | `fo-ctl`: the only way upper layers can ask the system to act. Fixed commands only | root | **Rust** |
-| **L3 Experience & analysis** | Screen, shot checks, review, geotag | user 1000, **no write access to the SSD** | **Python** |
+| **L3 Experience & analysis** | Screen, shot checks, review, geotag | user 1000, **no write access to the vault** | **Python** |
 | **L4 Off-rig / later** | Web page, uploads, NAS sync, phone app | varies | Python (phone app: decide later) |
 
 **Rule for anything new:**
-- It touches the card, writes to the SSD, or affects green/red → L1 Rust.
+- It touches the camera card, writes to the vault, or affects green/red → L1 Rust.
 - It asks the system to act → a new `fo-ctl` command (L2 Rust).
 - It shows, analyses or needs tuning → L3 Python.
 
@@ -42,9 +53,9 @@ The split is by role:
 1. **Python only displays and analyses; it never decides safety.** Green/red is
    computed by Rust and written to `status.json`. A Python bug cannot produce a
    false "SAFE TO FORMAT".
-2. **Python cannot write to the SSD.** It writes to the microSD data partition.
+2. **Python cannot write to the vault.** It writes to the boot card data partition.
    `fo-ctl` validates those outputs against their schema and copies them to the
-   SSD as new sidecar files, never touching a photo.
+   vault as new sidecar files, never touching a photo.
 
 ## 3. Section → layer map
 
@@ -71,10 +82,10 @@ The split is by role:
 | **Health and housekeeping** | |
 | `fo-health`: contracts, restarts, `health.json`, `health.html`, `health.log` | L1 |
 | Fallback screen when the screen app is dead | L1 |
-| microSD housekeeping | L1 |
+| Boot card housekeeping | L1 |
 | **Screen** | |
 | 480×320 framebuffer drawing, all states, evidence panel | L3 |
-| Thumbnails (from the SSD copy, read-only) | L3 |
+| Thumbnails (from the vault copy, read-only) | L3 |
 | Touch, double-tap confirm, backlight dim/wake | L3 (backlight access granted by L0) |
 | Alert strip | L3 (shows warnings from L1 and from checks) |
 | **Module 2: shot checks** | |
@@ -84,11 +95,11 @@ The split is by role:
 | Preview extraction (exiftool `-stay_open`), focus/shake/exposure/burst metrics | L3 |
 | Camera-setting warnings, space forecast, frame-number gaps | L3 |
 | Card health: shown | L3 |
-| Review screen, KEEP/REJECT, `marks.json` | L3 writes to the data partition, L2 publishes to the SSD |
+| Review screen, KEEP/REJECT, `marks.json` | L3 writes to the data partition, L2 publishes to the vault |
 | Upload rule (one shared function) | L3 |
 | **Module 3: geotag** | |
 | FIT/GPX import, per-camera clock offset, nearest point within ~2 min, sightings, place list | L3 |
-| XMP sidecars (never written into the NEF) | L3 writes, L2 publishes to the SSD |
+| XMP sidecars (never written into the NEF) | L3 writes, L2 publishes to the vault |
 | Privacy strip on export (on by default for wildlife) | L4 |
 | ESP32 GPS logger | Separate product. Only contract: **GPX 1.1 in** |
 | **P1 / P2** | |
@@ -107,8 +118,8 @@ The split is by role:
 | Area | Decision |
 |---|---|
 | Code layout | One Cargo workspace: shared core crate (status schema, config, journals, upload-rule types) + programs `fo-engine`, `fo-ctl`, `fo-health`. Python package for screen, checks, geotag |
-| Source of truth | Plain, append-only files on the SSD per card folder: `verified.txt`, `.xxh128` manifests, check results, `marks.json`, XMP sidecars. Readable at home without the rig |
-| Fast lookups | SQLite index on the microSD data partition. Always rebuildable from the SSD files |
+| Source of truth | Plain, append-only files on the vault per card folder: `verified.txt`, `.xxh128` manifests, check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
+| Fast lookups | SQLite index on the boot card data partition. Always rebuildable from the vault files |
 | How parts talk | `status.json` (versioned schema), heartbeat files, journals. Requests only through `fo-ctl`. No network sockets on the rig |
 | Config | TOML. Shot-check thresholds live in config, so tuning doesn't need code changes |
 | Location input | GPX 1.1 for every source (fenix FIT is converted on import) |
@@ -138,27 +149,27 @@ Rust, and every failure is reported where it can be checked.
 1. **Alive:** systemd state, heartbeat age.
 2. **Progress:** backlog not stuck.
 3. **Accounting:** inputs without a result record. Incremental: only new photos since the last pass, never a full rescan.
-4. **Valid output:** `fo-ctl` validates against the schema before publishing to the SSD. Invalid output is rejected and reported.
+4. **Valid output:** `fo-ctl` validates against the schema before publishing to the vault. Invalid output is rejected and reported.
 
 During a card copy only the cheap liveness check runs; accounting waits.
 
 **On failure:**
-1. Record the systemd exit code, the last 50 log lines and the broken contract, on the SSD.
+1. Record the systemd exit code, the last 50 log lines and the broken contract, on the vault.
 2. Restart, at most 3 times in 10 minutes.
 3. Then mark the component FAILED, stop restarting it, and keep showing why.
 
 **Where it shows (no Python needed):**
 - `status.json` `health` section: each component OK / DEGRADED / FAILED + reason. The screen shows it in the alert strip.
 - If the screen app is dead, Rust draws a **fallback screen**: the backup result (green/red, file counts) and "Screen app failed: <reason>". The SAFE TO FORMAT signal is never lost.
-- `_logs/health.html` on the SSD: a static page that opens on a Mac or iPad at home without the rig. It shows component states, failures with timestamps and reasons, and unaccounted-for photos by name.
+- `_logs/health.html` on the vault: a static page that opens on a Mac or iPad at home without the rig. It shows component states, failures with timestamps and reasons, and unaccounted-for photos by name.
 - `_logs/health.log`: append-only record of the same events.
 
 **Firm rules:**
 - A Python failure never changes the backup verdict. Green/red is about the backup only; Python problems show as **amber alerts** (for example "Shot checks stopped: exiftool crashed. 214 photos not checked").
 - The watcher is watched: systemd's watchdog restarts `fo-health` if it hangs, and the Pi's hardware watchdog reboots the board if systemd hangs. A reboot mid-copy is recovered by the next run.
 
-**Runtime cost (estimates):** under 0.1% CPU, 3–5 MB of memory, no microSD wear
-from heartbeats, a few KB of SSD writes only when something changes. The core
+**Runtime cost (estimates):** under 0.1% CPU, 3–5 MB of memory, no boot card wear
+from heartbeats, a few KB of vault writes only when something changes. The core
 never waits on `fo-health`.
 
 ## 6. Storage, retention and housekeeping
@@ -167,10 +178,10 @@ never waits on `fo-health`.
 | Storage | Rule |
 |---|---|
 | **Camera card** | Read-only. Locked at block level and mounted read-only. Nothing is ever written to it |
-| **NVMe SSD (VAULT)** | **Nothing is ever deleted or moved.** Photos, logs, manifests and sidecars stay forever. (The only removal is an engine temp file `.<name>.fo-part` that failed verification: it is never a photo.) |
-| **Boot microSD** | Housekeeping is required. Rebuildable and already-published data may be removed |
+| **Vault (NVMe SSD)** | **The rig never deletes or moves anything on it.** Photos, logs, manifests and sidecars stay until the owner moves them to the NAS at home. (The only removal is an engine temp file `.<name>.fo-part` that failed verification: it is never a photo.) |
+| **Boot card** | Housekeeping is required. Rebuildable and already-published data may be removed |
 
-### microSD layout
+### Boot card layout
 - **OS partition:** read-only (overlayfs) in field mode.
 - **Data partition: 16 GB ext4** (power-cut safe), created by `install.sh` on the
   64 GB card. It holds everything that must survive a restart: check results
@@ -183,28 +194,65 @@ never waits on `fo-health`.
 ### Expected sizes (estimates, ~2,000 photos/day for 14 days)
 | Item | Where | Size |
 |---|---|---|
-| System journal | RAM, capped at 32 MB; failures copied to the SSD by `fo-health` | 0 on microSD |
+| System journal | RAM, capped at 32 MB; failures copied to the vault by `fo-health` | 0 on the boot card |
 | Check results + photo index | Data partition | ~30–60 MB per trip |
-| Outputs waiting to publish | Data partition | Near 0 (removed after a confirmed SSD copy) |
-| Thumbnail cache | Data partition | Generous cap (several GB of the 16 GB), oldest removed first; regenerable from the SSD |
+| Outputs waiting to publish | Data partition | Near 0 (removed after a confirmed vault copy) |
+| Thumbnail cache | Data partition | Generous cap (several GB of the 16 GB), oldest removed first; regenerable from the vault |
 | Crash dumps | none | Off |
 | Package caches | none | Cleared at install; automatic updates off in the field |
-| Run logs, history, health log | SSD | ~20–50 MB per trip, kept forever |
-| `.xxh128` manifests | SSD | ~3 MB per trip, kept forever |
+| Run logs, history, health log | Vault | ~20–50 MB per trip; travel to the NAS with the photos |
+| `.xxh128` manifests | Vault | ~3 MB per trip; travel to the NAS (proof for the home check) |
 
 ### Housekeeping (`fo-health`, at boot and daily)
 1. Per-cache caps on the data partition; oldest-first removal for caches.
-2. Outputs waiting to publish are removed only after the SSD copy is confirmed.
+2. Outputs waiting to publish are removed only after the vault copy is confirmed.
 3. Free-space alarm: amber alert under 20% free on the data partition. Under
    10%, shot checks pause. The backup is never affected: the core writes only
-   to RAM and the SSD.
-4. The SSD is never cleaned.
+   to RAM and the vault.
+4. The vault is never cleaned.
 5. Sizes and the last housekeeping run are shown in `health.html`.
 
-## 7. Still open
+## 7. Lifecycle: vault, boot card and NAS
+
+The vault is not a permanent library. It is a working buffer that lets camera
+cards be rotated in the field and lets the Pi be used for review. Photos end up
+on the NAS; the vault is then reformatted and reused.
+
+1. **Vault identity is a marker file, not the filesystem UUID.** Enrolling a vault
+   writes `.ogbpi/vault.json` (vault ID, enrollment date). A vault without a
+   marker (new or reformatted) makes the screen ask "New SSD detected. Use as
+   VAULT?". Confirmed by double-tap, then `fo-ctl enroll`. **Never automatic**, so
+   the rig can't start filling a random USB drive. Several vaults can rotate.
+2. **The boot card is a cache of the current vault, nothing more.** Every record
+   (check results, index, thumbnails, marks waiting to publish) is tagged with
+   the vault ID. It is valid only while that vault is mounted **and** the file
+   exists on it.
+3. **Reconcile on every mount.** When an enrolled vault is plugged in, `fo-health`
+   compares the boot card index with the vault. Records for missing files are
+   dropped and their thumbnails cleared (boot card housekeeping). Files that left
+   the vault are not failures and raise no "unaccounted for" alarm.
+4. **Never display what isn't there.**
+   - No vault mounted: the screen shows "No SSD" and no library view.
+   - Before drawing any photo or thumbnail, the screen checks the file exists on the vault.
+   - Thumbnails are keyed by vault ID, path, size and modification time.
+5. **Swapping vaults.** Plugging a vault back in rebuilds its boot card state from
+   the sidecars on that vault. A wiped vault is simply a new vault.
+6. **Marks and tags are published to the vault within ~10 s** by `fo-ctl`, as
+   sidecars, so they travel to the NAS with the photos.
+7. **Backup run history stays on the boot card** (dates, cards, counts, verdicts)
+   and survives vault swaps. It holds no images or file references, so it can't
+   show anything that no longer exists. The vault also keeps its own history.
+8. **A camera card already backed up to an earlier vault** is copied again in
+   full to a new vault. This is correct: the new vault doesn't hold it.
+9. **Formatting the vault at home is the point where the rig's protection ends.**
+   The `.xxh128` manifests travel with the photos so the NAS copy can be proven
+   complete before the vault is formatted (see the home check in §8).
+
+## 8. Still open
 See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
+- **Home check (proposed P1):** a small script, run on the Mac or NAS, that checks the NAS copy against the `.xxh128` manifests and answers "all N files present and identical: safe to format the vault".
 - Benchmark on the Pi: copy speed, start times, screen redraw (confirms §1's estimates).
 - The bash prototype in `prototype/` (built from the 6 Dec doc before the
   handover): discard, or keep as reference.
