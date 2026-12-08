@@ -469,20 +469,27 @@ Nothing is copied unless a vault copy turns out to be damaged.
 
 **2. Vault health check (automatic, overnight)**
 - **Trigger (option A):** runs when the rig is left on inside the overnight window
-  (`VAULT_CHECK_WINDOW`, default 22:00–06:00, a setting). Charging the bank
-  overnight is the owner's choice; the rig does not detect it. (A later option:
-  run only when a wall supply is detected, if that proves reliable.)
+  (`VAULT_CHECK_WINDOW`, default **02:00–04:00**, a setting): a time the rig is
+  normally unused. Charging the bank overnight is the owner's choice; the rig does
+  not detect it. (A later option: run only when a wall supply is detected, if
+  that proves reliable.)
+- **Runs alongside browsing:** pinned to **one CPU core** (systemd `CPUAffinity`),
+  lowest CPU priority, idle disk priority on the vault. The screen app always
+  wins; browsing mostly reads the boot card's preview cache, a different device.
+  Estimate: 10–20% of one core, ~2–3 W extra (to be measured).
 - Reads the vault only, low priority, comparing every copy with its session's manifest.
 - **Resumable:** last-checked time kept per file; least recently checked first,
   so a full vault can be covered over several nights.
-- **Stops** at the end of the window, on an undervoltage flag, or when the CPU is
-  hot; **pauses at once** if a card is inserted.
+- **Stops** at the end of the window or on an undervoltage flag. **Pauses** when
+  a card is inserted (the backup takes the vault at full speed) or when the CPU
+  is hot; resumes afterwards if still inside the window.
 - **Powers off when done** (saves the bank).
 - Results: amber/red alert on screen at the next start, `health.html`, and each
   session's `.offload/`. A damaged copy goes on its card's recon list
   ("Re-insert card X"); the good copy then goes into a new session, the bad one is
   recorded, never deleted.
-- Estimate: about 45–60 min and ~6 Wh per 1 TB (to be measured).
+- Estimate: about 45–60 min and ~6 Wh per 1 TB, so a full vault usually fits in
+  one window (to be measured).
 
 ### Flight mode (`fo-ctl flight on|off|restore`)
 - **On:** `rfkill block all` (Wi-Fi and Bluetooth). Ethernet and USB unaffected.

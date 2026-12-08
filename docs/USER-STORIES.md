@@ -65,7 +65,7 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 ### E. Lodge, evening
 | # | Story | Phase |
 |---|---|---|
-| E1 | As the owner, I leave the rig on overnight and the vault is checked; next morning I see the result | T |
+| E1 | As the owner, I leave the rig on overnight and the vault is checked between 02:00 and 04:00; next morning I see the result | T |
 | E2 | As the owner, I import my watch track and photos get locations and sightings | L |
 | E3 | As the owner, I see the rig's status on my phone, and get a push notification on problems | L (P1) |
 | E4 | As the owner, I correct a location: pick a place from the list for a session or a sighting, or fix a camera's clock offset and re-match. A new XMP sidecar version is written (published to the vault); the NEF is never touched | L (with geotag) |
@@ -127,9 +127,9 @@ screen is open to browse.** Expected: about 15 + 15 minutes a day of locked time
   - **Flight mode** (✈ chip, double-tap): core-zone rules can't wait.
   - **Shut down** (double-tap; stops the run cleanly).
   - **The run's own actions:** owner picker, disk question, "Remove the card".
-- **Not locked: the overnight vault check.** It pauses when the screen is touched
-  and resumes after 15 minutes without a touch, so the lodge evening stays free
-  for browsing.
+- **Not locked: the overnight vault check** (02:00–04:00). It runs alongside
+  browsing on one CPU core at the lowest priority, so the screen stays free (for
+  example on a night flight).
 - **Free (not working):** every screen is reachable through the nav and the Menu.
   When a card is inserted or a question appears, the screen switches to it.
 - When a run finishes, the screen shows the verdict; from there everything is
@@ -197,4 +197,3 @@ Nav (2×2, proposed):
 2. Phase: is anything marked T not needed for the trip, or anything marked L needed?
 3. Nav: **Home, Photos, Menu, Power**, with Flight and Re-verify in the Menu
    (Flight also on the ✈ chip). OK?
-4. The overnight vault check does not lock the screen (pauses on touch). OK?
