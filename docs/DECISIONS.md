@@ -576,7 +576,89 @@ The only way the Python layer can ask the core to act.
   are sent when it is online (Opal router, home Wi-Fi) and flight mode is off.
   Service to decide (for example ntfy or Pushover).
 
-## 10. Lifecycle: vault, boot card and NAS
+## 10. L0 System (Pi setup)
+
+Items marked **(device)** can only be confirmed on the owner's Pi.
+
+### OS and boot card
+- **Raspberry Pi OS Bookworm 64-bit Lite**, no desktop. The screen app draws
+  straight to the display. Deployment and fixes over SSH.
+- Partitions on the 64 GB boot card:
+
+| Partition | Size | Mode |
+|---|---|---|
+| boot (FAT) | 512 MB | read-only in field mode |
+| root (OS) | ~47 GB | **read-only** (overlayfs) in field mode |
+| **data** (ext4) | **16 GB** | read-write, power-cut safe, `noatime` |
+
+- The installer stops Pi OS from growing root over the whole card and creates the
+  data partition. One prep step on the Mac before first boot. **(device)**: exact
+  Bookworm first-boot behaviour.
+- **Maintenance mode** for updates: SSH-only script `ogbpi-maint on|off` (turns the
+  read-only OS off/on; reboot each way).
+
+### Firmware and power
+| Setting | Why |
+|---|---|
+| `usb_max_current_enable=1` | Enough USB current for reader + SSD on the bank. Verified with the FNB58: `get_throttled` = `0x0` under a full dump |
+| `dtparam=rtc_bbat_vchg` **absent** | The CR2032 is not rechargeable. The installer checks it is absent |
+| EEPROM `POWER_OFF_ON_HALT=1` | Near-zero draw after shutdown |
+| Screen overlay (Cytron DS-TFT-3.5) | **(device)** |
+| Active Cooler | Nothing to set; firmware controlled |
+| CPU governor | Performance during a dump (set by the core), power-saving otherwise |
+| UAS quirk for the GeIL | Empty; filled in only if the GeIL drops out under load. VID:PID **(device)** |
+
+### Services (systemd)
+| Service | Runs as | Notes |
+|---|---|---|
+| `fo-flight-restore` | root | Applies flight mode before networking starts |
+| `fo-core` | root | Always restarted; systemd watchdog; runs the clean shutdown sequence when stopped |
+| `fo-health` | root | Separate; systemd watchdog |
+| `fo-screen` | user `ogbpi` | Restarted on failure |
+| `fo-checks` | user `ogbpi` | Lowest CPU and disk priority; frozen by the core during dumps |
+| `fo-config-web` | user `ogbpi` | Socket-activated, localhost only |
+
+- udev only notifies `fo-core` that a disk appeared or left. Nothing automounts.
+- Overnight vault check and idle shutdown are scheduled inside `fo-core`.
+
+### Reliability and housekeeping
+- Hardware watchdog: the Pi reboots if systemd itself hangs.
+- Journal in RAM only (32 MB cap). Crash dumps off. Automatic updates and other
+  background timers off.
+
+### Network and security
+- SSH key-only; password login off.
+- Firewall: all inbound blocked except SSH (the P1 web page adds its port later).
+- **Bluetooth off** (service disabled). Turned on only if a later feature needs it.
+- Network priorities (P1): Opal > phone hotspot > home Wi-Fi > fallback hotspot
+  "FieldBackup" after ~30 s.
+
+### Users
+- User `ogbpi` (1000), in `video` and `input` only (screen and touch).
+
+### Time and time zone
+- **Time:** the system runs on **UTC**. RTC (CR2032) through power-offs; network
+  time corrects it when online.
+- **Time zone: set automatically**, from the first available source:
+  1. **GPS position** (fenix track import now; ESP32 logger or built-in GPS later),
+     looked up in an offline time-zone boundary map.
+  2. **Camera time-zone offset** from the EXIF of the first new photo of a dump
+     (standard field; as good as the camera's own zone setting).
+  3. **Public IP lookup** when online. Sends the rig's public IP to an outside
+     service, so **off unless the owner enables it**.
+  4. Last known zone.
+- The screen always shows the zone and its source ("IST · from watch track").
+- **The zone never affects backup logic.** The core works in UTC; the zone only
+  changes what is shown and how new session folders are named. Existing folders
+  are never renamed.
+- **Clock clearly wrong** (RTC battery dead, offline): amber "Clock not set";
+  folder names fall back to the photos' own times.
+
+### Later (P2)
+- **PhotoVault on a TV:** a full-screen browser on HDMI (no desktop needed) over
+  Tailscale, so the phone stays free. To be decided.
+
+## 11. Lifecycle: vault, boot card and NAS
 
 The vault is not a permanent library. It is a working buffer that lets camera
 cards be rotated in the field and lets the Pi be used for review. Photos end up
@@ -606,9 +688,9 @@ on the NAS; the vault is then reformatted and reused.
    full to a new vault. This is correct: the new vault doesn't hold it.
 9. **Formatting the vault at home is the point where the rig's protection ends.**
    The `.xxh128` manifests travel with the photos so the NAS copy can be proven
-   complete before the vault is formatted (see the home check in §11).
+   complete before the vault is formatted (see the home check in §12).
 
-## 11. Still open
+## 12. Still open
 See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
