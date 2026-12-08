@@ -59,10 +59,12 @@ adapter on the Pi end. One of the Pi's free USB 2 ports is enough.
   - **data counter**: a number that increases whenever new data is logged (lets the
     rig skip connecting when nothing is new)
   - flags: `low battery`, `storage nearly full`
-- **Rig:** scans for ~30 s at boot, after each dump, then every ~10 min while on.
-  Only when Bluetooth is allowed (not in flight mode).
-- The rig connects only to **paired** loggers, and only if the data counter has
-  changed since its last successful sync.
+- **Rig: manual sync only.** The user taps **Menu → Sync logger**. The rig turns
+  Bluetooth on, scans for its paired logger(s), syncs, then **turns Bluetooth off
+  again**. No background scanning.
+- If flight mode is on, the action is refused: "Flight mode on: turn it off to sync".
+- The rig connects only to **paired** loggers, and skips the transfer if the data
+  counter hasn't changed since its last successful sync.
 
 ## 5. Data on the logger
 
@@ -129,13 +131,22 @@ The user never sees an IP address.
    nearest track point within 2 minutes (no interpolation) → sightings → XMP
    sidecar in the photo's session. Photos never modified.
 4. Order independent: photos dumped before the track get located when it arrives.
-5. Health contract: once the logger has been seen with new data, everything in
-   its manifest is pulled and converted within a few minutes, or an alert is raised
-   ("Logger seen, 2 files not pulled: connection dropped").
+5. Health contract: once a sync starts, everything in the logger's manifest is
+   pulled and converted within a few minutes, or an alert is raised ("Logger seen,
+   2 files not pulled: connection dropped"; "Logger not found: is it switched on?").
+
+### On the screen
+No screens of its own. A status line under the card status in the status pane:
+- `Logger · syncing 40%`
+- `Logger · synced 14:05 · 3,600 points · 212 photos located`
+- alerts as above.
+
+The screen is **not** locked during a sync (it takes about 1–2 minutes); location
+matching runs afterwards in the background like photo scanning.
 
 ## 9. Flight mode and power
 
-- Flight mode turns Bluetooth off on the rig, so no sync until it is off.
+- Flight mode turns Bluetooth off on the rig; Sync logger is refused until it is off.
   Whether Bluetooth LE is permitted in tiger-reserve core zones is **unknown**; do
   not assume it is.
 - The logger keeps logging and advertising regardless of the rig.

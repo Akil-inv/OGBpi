@@ -67,6 +67,8 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 |---|---|---|
 | E1 | As the owner, I leave the rig on overnight and the vault is checked between 02:00 and 04:00; next morning I see the result | T |
 | E2 | As the owner, I import my watch track and photos get locations and sightings | L |
+| E2b | As the owner, I tap **Sync logger** in the Menu; the rig turns Bluetooth on, pulls new data from my paired GPS logger, turns Bluetooth off, and locates my photos. I see the sync status next to the card status | L |
+| E2c | As the owner, I pair a new GPS logger once by plugging it into the rig with a USB cable | L |
 | E3 | As the owner, I see the rig's status on my phone, and get a push notification on problems | L (P1) |
 | E4 | As the owner, I correct a location: pick a place from the list for a session or a sighting, or fix a camera's clock offset and re-match. A new XMP sidecar version is written (published to the vault); the NEF is never touched | L (with geotag) |
 | E5 | As the owner, I browse PhotoVault on my NAS over Tailscale and show it on the lodge TV through the Pi's HDMI, so my phone stays free | L (P2) |
@@ -183,6 +185,8 @@ Nav (2×2, agreed):
 | D8 | Top bar temperature chip, S18, S14 alerts |
 | E1 | S1 (last vault check), S14 if problems |
 | E2 | Later (geotag screen) |
+| E2b | Menu action; status line in the status pane (S1/S4); alerts S14 |
+| E2c | Screen message on plug-in ("Logger paired") |
 | E3 | Phone page (P1) |
 | E4 | S19 (later) |
 | E5 | PhotoVault on TV (P2) |
