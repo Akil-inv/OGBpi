@@ -3,11 +3,60 @@
 For the owner. Every step is on the Pi over SSH from the Mac. About 30 minutes,
 most of it the first Rust build.
 
-## 1. Before: the boot card
-1. Raspberry Pi Imager: **Raspberry Pi OS Lite (64-bit), Bookworm**. In its settings:
-   hostname `ogbpi`, your user, **your Mac's SSH public key**, Wi-Fi (home), time zone.
-2. Boot the Pi with the screen, SSD and reader **unplugged**. Wait 2 minutes.
-3. From the Mac: `ssh <you>@ogbpi.local`
+## 1. Flash the boot card from the Mac (no keyboard or monitor on the Pi)
+
+You need: the 64 GB microSD (boot card), an SD reader on the Mac, the Pi 5's
+USB-C power (27 W supply or the bank), and your home Wi-Fi name and password.
+
+**a. SSH key on the Mac** (Terminal). If this prints a key, you have one:
+```bash
+cat ~/.ssh/id_ed25519.pub
+```
+If it says "No such file", make one (press Enter at each question):
+```bash
+ssh-keygen -t ed25519
+```
+
+**b. Raspberry Pi Imager**: download from raspberrypi.com/software, or:
+```bash
+brew install --cask raspberry-pi-imager
+```
+
+**c. In Imager** (labels differ a little between Imager versions):
+1. Device: **Raspberry Pi 5**.
+2. OS: **Raspberry Pi OS (other) → Raspberry Pi OS Lite (64-bit)**, the **Bookworm**
+   one. If the top Lite entry says Trixie, look for Bookworm under "Legacy".
+   (The rig was built and decided on Bookworm.)
+3. Storage: the microSD. **Check the size** so you don't pick another disk.
+4. When asked to apply OS customisation: **Edit settings**:
+   - hostname `ogbpi`
+   - username and password (yours; the password is only a fallback)
+   - Wi-Fi: home network name, password, country
+   - locale: your time zone, keyboard layout
+   - Services: **Enable SSH → Allow public-key authentication only**, and paste
+     the key from step a (Imager often fills it in by itself)
+5. Save → Yes → enter the Mac password → wait for write and verify. Eject.
+
+**d. First boot**: card into the Pi; screen, SSD and reader **unplugged**; power on.
+The first boot takes 2 to 5 minutes (it resizes and reboots once).
+
+**e. Connect from the Mac**:
+```bash
+ping -c 3 ogbpi.local
+```
+```bash
+ssh <your-username>@ogbpi.local
+```
+Answer `yes` to the fingerprint question. No answer from `ogbpi.local` after
+5 minutes: find the Pi's IP in your router's device list and `ssh <you>@<ip>`.
+Still nothing: the Wi-Fi details were wrong; reflash (or plug the Pi into the
+router with an Ethernet cable).
+
+After a reflash the Mac warns "host identification has changed". Clear the old
+entry, then ssh again:
+```bash
+ssh-keygen -R ogbpi.local
+```
 
 ## 2. Install
 ```bash
