@@ -1,0 +1,560 @@
+#!/usr/bin/env bash
+# field-offload: copy one camera card to the vault SSD and verify every file.
+#
+# Started by systemd as field-offload@<kernel-name>.service when udev sees a
+# card (see udev/99-field-offload.rules). Usage: field-offload <kernel-name>
+#
+# One run:
+#   1. identify the device (skip the vault, accept only exFAT/FAT)
+#   2. check the vault (mounted, right drive, writable, enough room)
+#   3. mount the card read-only
+#   4. pick DUMPS/<date>_<label>_<card-id>/ (reused for the same card format)
+#   5. rsync only the files not already on the SSD
+#   6. drop the page cache, then xxh128-hash every not-yet-verified file on
+#      card and SSD in parallel; a mismatched copy is deleted from the SSD
+#   7. check the firmware's undervoltage flags
+#   8. unmount, save the log, add a history line, set the LED, maybe power off
+#
+# The card is never written to. A run is a success only when every file on the
+# card is listed in the folder's verified.txt.
+#
+# FO_TEST=1 replaces the hardware (mounts, LED, vcgencmd, poweroff) with
+# directories and env vars so tests/run-tests.sh can run anywhere.
+
+set -uo pipefail
+
+FO_CONFIG="${FO_CONFIG:-/etc/field-offload.conf}"
+FO_TEST="${FO_TEST:-0}"
+
+# Defaults, overridden by the config file.
+VAULT_UUID=""
+VAULT_LABEL="VAULT"
+VAULT_MOUNT="/mnt/vault"
+VAULT_WAIT=20
+FREE_MARGIN_BYTES=2147483648
+AUTO_SHUTDOWN=0
+CARD_FSTYPES="exfat vfat"
+CARD_EXCLUDES=("System Volume Information" ".Spotlight-V100" ".Trashes" ".fseventsd" ".TemporaryItems")
+STATUS_DIR="/run/field-offload"
+LED_PATH="/sys/class/leds/ACT"
+
+# shellcheck disable=SC1090
+[[ -r "$FO_CONFIG" ]] && source "$FO_CONFIG"
+
+KERNEL="${1:-}"
+DEV="/dev/$KERNEL"
+RUN_START=$(date +%s)
+WORK=""
+CARD_MNT=""
+CARD_MOUNTED=0
+LOG_FILE=""
+DEST=""
+FOLDER=""
+CARD_LABEL=""
+CARD_ID=""
+THROTTLED_START=""
+THROTTLED_END=""
+BYTES_COPIED=0
+FILES_COPIED=0
+FILES_TOTAL=0
+FILES_VERIFIED=0
+WARNINGS=()
+FINISHED=0
+
+mkdir -p "$STATUS_DIR"
+chmod 755 "$STATUS_DIR" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# Logging and status
+# ---------------------------------------------------------------------------
+
+log() {
+  local line
+  line="$(date '+%F %T') [$KERNEL] $*"
+  echo "$line" >&2
+  [[ -n "$LOG_FILE" ]] && echo "$line" >>"$LOG_FILE"
+}
+
+json_str() {
+  # JSON-escape $1, dropping control characters.
+  local s=${1//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=$(printf '%s' "$s" | tr -d '\000-\037')
+  printf '"%s"' "$s"
+}
+
+cpu_temp_c() {
+  if [[ "$FO_TEST" == 1 ]]; then echo "${FO_TEST_TEMP_C:-45.0}"; return; fi
+  local t
+  t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null) || { echo ""; return; }
+  awk -v t="$t" 'BEGIN { printf "%.1f", t / 1000 }'
+}
+
+# write_status STATE PHASE PERCENT MBPS ETA_S FILES_DONE FILES_TOTAL MESSAGE
+# STATE is one of: starting, copying, verifying, success, failed.
+write_status() {
+  local tmp="$STATUS_DIR/status.json.tmp"
+  {
+    printf '{'
+    printf '"state":%s,' "$(json_str "$1")"
+    printf '"phase":%s,' "$(json_str "$2")"
+    printf '"percent":%s,' "${3:-0}"
+    printf '"mbps":%s,' "${4:-0}"
+    printf '"eta_s":%s,' "${5:-0}"
+    printf '"files_done":%s,' "${6:-0}"
+    printf '"files_total":%s,' "${7:-0}"
+    printf '"message":%s,' "$(json_str "$8")"
+    printf '"device":%s,' "$(json_str "$KERNEL")"
+    printf '"card_label":%s,' "$(json_str "$CARD_LABEL")"
+    printf '"card_id":%s,' "$(json_str "$CARD_ID")"
+    printf '"folder":%s,' "$(json_str "$FOLDER")"
+    printf '"bytes_copied":%s,' "$BYTES_COPIED"
+    printf '"files_copied":%s,' "$FILES_COPIED"
+    printf '"files_verified":%s,' "$FILES_VERIFIED"
+    printf '"warnings":%s,' "$(json_str "${WARNINGS[*]:-}")"
+    printf '"cpu_temp_c":%s,' "$(json_str "$(cpu_temp_c)")"
+    printf '"started":%s,' "$RUN_START"
+    printf '"updated":%s' "$(date +%s)"
+    printf '}\n'
+  } >"$tmp"
+  chmod 644 "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$STATUS_DIR/status.json"
+}
+
+# ---------------------------------------------------------------------------
+# Hardware
+# ---------------------------------------------------------------------------
+
+# led off|solid|slow|fast
+led() {
+  if [[ "$FO_TEST" == 1 ]]; then echo "$1" >"$STATUS_DIR/led"; return; fi
+  [[ -d "$LED_PATH" ]] || return 0
+  case "$1" in
+    off)   echo none >"$LED_PATH/trigger"; echo 0 >"$LED_PATH/brightness" ;;
+    solid) echo none >"$LED_PATH/trigger"; echo 1 >"$LED_PATH/brightness" ;;
+    slow|fast)
+      local ms=500; [[ "$1" == fast ]] && ms=100
+      if echo timer >"$LED_PATH/trigger" 2>/dev/null; then
+        echo "$ms" >"$LED_PATH/delay_on"; echo "$ms" >"$LED_PATH/delay_off"
+      fi ;;
+  esac 2>/dev/null || true
+}
+
+throttled() {
+  if [[ "$FO_TEST" == 1 ]]; then echo "${FO_TEST_THROTTLED:-0x0}"; return; fi
+  vcgencmd get_throttled 2>/dev/null | sed -n 's/^throttled=//p'
+}
+
+drop_caches() {
+  sync
+  [[ "$FO_TEST" == 1 ]] && return 0
+  echo 3 >/proc/sys/vm/drop_caches 2>/dev/null || log "warning: could not drop the page cache"
+}
+
+power_off() {
+  if [[ "$FO_TEST" == 1 ]]; then touch "$STATUS_DIR/poweroff-requested"; return; fi
+  log "powering off"
+  systemctl --no-block poweroff
+}
+
+# Sets FSTYPE, CARD_UUID, CARD_LABEL_RAW for $DEV.
+probe_device() {
+  if [[ "$FO_TEST" == 1 ]]; then
+    FSTYPE="${FO_TEST_FSTYPE:-exfat}"
+    CARD_UUID="${FO_TEST_UUID:-}"
+    CARD_LABEL_RAW="${FO_TEST_LABEL:-}"
+    return
+  fi
+  FSTYPE=$(blkid -o value -s TYPE "$DEV" 2>/dev/null || true)
+  CARD_UUID=$(blkid -o value -s UUID "$DEV" 2>/dev/null || true)
+  CARD_LABEL_RAW=$(blkid -o value -s LABEL "$DEV" 2>/dev/null || true)
+}
+
+vault_mounted() {
+  if [[ "$FO_TEST" == 1 ]]; then
+    [[ "${FO_TEST_VAULT_MISSING:-0}" != 1 && -d "$VAULT_MOUNT" ]]; return
+  fi
+  mountpoint -q "$VAULT_MOUNT"
+}
+
+vault_uuid() {
+  if [[ "$FO_TEST" == 1 ]]; then echo "${FO_TEST_VAULT_UUID:-$VAULT_UUID}"; return; fi
+  findmnt -no UUID --target "$VAULT_MOUNT" 2>/dev/null
+}
+
+vault_free_bytes() {
+  if [[ "$FO_TEST" == 1 && -n "${FO_TEST_FREE_BYTES:-}" ]]; then echo "$FO_TEST_FREE_BYTES"; return; fi
+  df --output=avail -B1 "$VAULT_MOUNT" | tail -n1 | tr -d ' '
+}
+
+mount_card() {
+  if [[ "$FO_TEST" == 1 ]]; then
+    CARD_MNT="$FO_TEST_CARD_DIR"; CARD_MOUNTED=1; return 0
+  fi
+  CARD_MNT="$STATUS_DIR/card-$KERNEL"
+  mkdir -p "$CARD_MNT"
+  # Belt and braces: mark the block device read-only before mounting it read-only.
+  blockdev --setro "$DEV" 2>/dev/null || log "warning: could not set $DEV read-only at block level"
+  local opts="ro,noatime,nodev,nosuid,noexec"
+  [[ "$FSTYPE" == vfat ]] && opts+=",utf8,shortname=mixed"
+  if mount -t "$FSTYPE" -o "$opts" "$DEV" "$CARD_MNT"; then
+    CARD_MOUNTED=1; return 0
+  fi
+  return 1
+}
+
+unmount_card() {
+  [[ "$CARD_MOUNTED" == 1 ]] || return 0
+  CARD_MOUNTED=0
+  [[ "$FO_TEST" == 1 ]] && return 0
+  umount "$CARD_MNT" 2>/dev/null || umount -l "$CARD_MNT" 2>/dev/null || true
+  rmdir "$CARD_MNT" 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------
+# Finishing
+# ---------------------------------------------------------------------------
+
+append_history() {
+  local result="$1" reason="$2"
+  local hist="$VAULT_MOUNT/DUMPS/history.tsv"
+  vault_mounted || return 0
+  [[ -d "$VAULT_MOUNT/DUMPS" ]] || return 0
+  if [[ ! -f "$hist" ]]; then
+    printf 'finished\tresult\tcard_label\tcard_id\tfolder\tfiles_copied\tbytes_copied\tfiles_verified\tfiles_on_card\tseconds\tthrottled\tcpu_temp_c\treason\n' >"$hist"
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$(date '+%F %T')" "$result" "$CARD_LABEL" "$CARD_ID" "$FOLDER" \
+    "$FILES_COPIED" "$BYTES_COPIED" "$FILES_VERIFIED" "$FILES_TOTAL" \
+    "$(( $(date +%s) - RUN_START ))" "${THROTTLED_END:-}" "$(cpu_temp_c)" "$reason" >>"$hist"
+}
+
+save_log() {
+  [[ -n "$LOG_FILE" && -f "$LOG_FILE" ]] || return 0
+  vault_mounted || return 0
+  [[ -d "$VAULT_MOUNT/DUMPS" ]] || return 0
+  mkdir -p "$VAULT_MOUNT/DUMPS/_logs"
+  local name
+  name="${FOLDER:-unknown-card}_$(date -d "@$RUN_START" '+%Y%m%d-%H%M%S').log"
+  cp -f "$LOG_FILE" "$VAULT_MOUNT/DUMPS/_logs/$name" 2>/dev/null || true
+  sync
+}
+
+fail() {
+  local reason="$1"
+  log "FAILED: $reason"
+  unmount_card
+  write_status failed "" 0 0 0 "$FILES_VERIFIED" "$FILES_TOTAL" "$reason"
+  append_history FAILED "$reason"
+  save_log
+  led fast
+  FINISHED=1
+  # The board stays on after a failure, whatever AUTO_SHUTDOWN says.
+  exit 1
+}
+
+succeed() {
+  local message="$1"
+  log "VERIFIED: $message"
+  unmount_card
+  write_status success "" 100 0 0 "$FILES_VERIFIED" "$FILES_TOTAL" "$message"
+  append_history VERIFIED "${WARNINGS[*]:-}"
+  save_log
+  led solid
+  FINISHED=1
+  [[ "$AUTO_SHUTDOWN" == 1 ]] && power_off
+  exit 0
+}
+
+# shellcheck disable=SC2317  # called from the EXIT trap
+on_exit() {
+  local rc=$?
+  if [[ "$FINISHED" != 1 ]]; then
+    # Killed or crashed mid-run: never leave a stale "copying" screen up.
+    unmount_card
+    write_status failed "" 0 0 0 "$FILES_VERIFIED" "$FILES_TOTAL" "The backup stopped unexpectedly (exit $rc)"
+    append_history FAILED "stopped unexpectedly (exit $rc)"
+    save_log
+    led fast
+  fi
+  [[ -n "$WORK" ]] && rm -rf "$WORK"
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+if [[ -z "$KERNEL" ]]; then
+  echo "usage: field-offload <kernel-device-name, e.g. sda1>" >&2
+  exit 2
+fi
+
+# One card at a time: a second card waits its turn.
+exec 9>"$STATUS_DIR/lock"
+flock 9
+
+WORK=$(mktemp -d "$STATUS_DIR/work-$KERNEL.XXXXXX")
+LOG_FILE="$WORK/run.log"
+trap on_exit EXIT
+
+FORCE_REVERIFY=0
+if [[ -e "$STATUS_DIR/reverify-$KERNEL" ]]; then
+  FORCE_REVERIFY=1
+  rm -f "$STATUS_DIR/reverify-$KERNEL"
+fi
+
+# --- 1. Identify the device ------------------------------------------------------
+
+probe_device
+log "device $DEV: type=${FSTYPE:-none} uuid=${CARD_UUID:-none} label=${CARD_LABEL_RAW:-none}"
+
+if [[ -n "$VAULT_UUID" && "$CARD_UUID" == "$VAULT_UUID" ]] || [[ "$CARD_LABEL_RAW" == "$VAULT_LABEL" ]]; then
+  log "this is the vault SSD, ignoring"
+  FINISHED=1; exit 0
+fi
+if [[ " $CARD_FSTYPES " != *" $FSTYPE "* ]]; then
+  log "not a camera card filesystem (${FSTYPE:-none}), ignoring"
+  FINISHED=1; exit 0
+fi
+if [[ -z "$CARD_UUID" ]]; then
+  # Without a format ID dumps can't be kept apart safely.
+  CARD_LABEL="${CARD_LABEL_RAW:-CARD}"
+  fail "The card has no format ID. Reformat it in the camera after this card is backed up elsewhere."
+fi
+
+CARD_ID=$(printf '%s' "$CARD_UUID" | tr -c 'A-Za-z0-9-' '_')
+CARD_LABEL=$(printf '%s' "${CARD_LABEL_RAW:-CARD}" | tr -c 'A-Za-z0-9._-' '_')
+
+THROTTLED_START=$(throttled)
+log "throttled at start: ${THROTTLED_START:-unknown}, cpu $(cpu_temp_c) C"
+led slow
+write_status starting "Checking" 0 0 0 0 0 "Checking the SSD"
+
+# Pause a running NAS sync so the card has the SSD to itself.
+if [[ "$FO_TEST" != 1 ]] && systemctl is-active --quiet nas-sync.service; then
+  log "stopping the NAS sync for this card"
+  systemctl stop nas-sync.service || true
+fi
+
+# --- 2. Check the vault ----------------------------------------------------------
+
+# A card already in the reader at power-on can start before the SSD is mounted.
+for ((w = 0; w < VAULT_WAIT; w++)); do vault_mounted && break; sleep 1; done
+vault_mounted || fail "SSD not mounted. Check the SSD cable, then re-insert the card."
+if [[ -n "$VAULT_UUID" ]]; then
+  got=$(vault_uuid)
+  [[ "$got" == "$VAULT_UUID" ]] || fail "Wrong drive at $VAULT_MOUNT (UUID ${got:-unknown}). Use the VAULT SSD."
+fi
+mkdir -p "$VAULT_MOUNT/DUMPS" 2>/dev/null || fail "SSD is not writable."
+probe="$VAULT_MOUNT/DUMPS/.write-test-$$"
+if ! ( : >"$probe" ) 2>/dev/null; then fail "SSD is not writable."; fi
+rm -f "$probe"
+
+# --- 3. Mount the card read-only ----------------------------------------------------
+
+mount_card || fail "Could not read the card. Re-seat it in the reader and try again."
+
+EXCLUDE_ARGS=()
+FIND_PRUNE=()
+for x in "${CARD_EXCLUDES[@]}"; do
+  EXCLUDE_ARGS+=(--exclude "/$x")
+  FIND_PRUNE+=(-path "./$x" -prune -o)
+done
+
+# --- 4. Pick the folder -------------------------------------------------------------
+
+existing=""
+for d in "$VAULT_MOUNT/DUMPS"/*_"$CARD_LABEL"_"$CARD_ID"; do
+  [[ -d "$d" ]] && { existing="$d"; break; }
+done
+if [[ -n "$existing" ]]; then
+  DEST="$existing"
+else
+  DEST="$VAULT_MOUNT/DUMPS/$(date +%F)_${CARD_LABEL}_${CARD_ID}"
+  mkdir -p "$DEST" || fail "Could not create a folder on the SSD."
+fi
+FOLDER=$(basename "$DEST")
+VERIFIED_LIST="$DEST/verified.txt"
+touch "$VERIFIED_LIST" || fail "SSD is not writable."
+log "folder: $FOLDER (${existing:+reused}${existing:-new})"
+
+# Files on the card, relative paths, sorted.
+( cd "$CARD_MNT" && find . "${FIND_PRUNE[@]}" -type f -print ) 2>"$WORK/find.err" \
+  | sed 's|^\./||' | LC_ALL=C sort >"$WORK/card-files" \
+  || fail "Could not list the files on the card."
+[[ -s "$WORK/find.err" ]] && fail "Could not read every folder on the card: $(head -n1 "$WORK/find.err")"
+FILES_TOTAL=$(wc -l <"$WORK/card-files")
+log "files on card: $FILES_TOTAL"
+
+# Room check: what rsync would copy, plus the margin.
+rsync -rtn --modify-window=2 --stats "${EXCLUDE_ARGS[@]}" "$CARD_MNT/" "$DEST/" >"$WORK/dry-run" 2>&1 \
+  || fail "Could not compare the card with the SSD."
+need=$(sed -n 's/^Total transferred file size: \([0-9,]*\).*/\1/p' "$WORK/dry-run" | tr -d ,)
+need=${need:-0}
+free=$(vault_free_bytes)
+log "to copy: $need bytes, free on SSD: $free bytes"
+if (( need + FREE_MARGIN_BYTES > free )); then
+  fail "SSD is full: needs $(( (need + FREE_MARGIN_BYTES) / 1000000000 )) GB, has $(( free / 1000000000 )) GB free."
+fi
+
+# --- 5. Copy ---------------------------------------------------------------------------
+
+if (( need > 0 )) || grep -q '^Number of regular files transferred: [1-9]' "$WORK/dry-run"; then
+  to_copy=$(sed -n 's/^Number of regular files transferred: \([0-9,]*\).*/\1/p' "$WORK/dry-run" | tr -d ,)
+  to_copy=${to_copy:-0}
+  log "copying $to_copy files"
+  write_status copying "Copying" 0 0 0 0 "$to_copy" "Copying"
+  rsync -rt --modify-window=2 --no-inc-recursive --info=progress2,stats2 \
+      "${EXCLUDE_ARGS[@]}" "$CARD_MNT/" "$DEST/" 2>"$WORK/rsync.err" \
+    | stdbuf -oL tr '\r' '\n' | tee "$WORK/rsync.out" \
+    | while IFS= read -r line; do
+        # "  1,234,567  45%   87.65MB/s    0:01:23 (xfr#3, to-chk=10/20)"
+        if [[ "$line" =~ ^\ *([0-9,]+)\ +([0-9]+)%\ +([0-9.]+)([kMG]?B)/s\ +([0-9]+):([0-9]+):([0-9]+) ]]; then
+          pct=${BASH_REMATCH[2]}; rate=${BASH_REMATCH[3]}; unit=${BASH_REMATCH[4]}
+          eta=$(( 10#${BASH_REMATCH[5]} * 3600 + 10#${BASH_REMATCH[6]} * 60 + 10#${BASH_REMATCH[7]} ))
+          case "$unit" in
+            GB) mbps=$(awk -v r="$rate" 'BEGIN{printf "%.0f", r*1024}') ;;
+            kB) mbps=$(awk -v r="$rate" 'BEGIN{printf "%.1f", r/1024}') ;;
+            B)  mbps=0 ;;
+            *)  mbps=$(awk -v r="$rate" 'BEGIN{printf "%.0f", r}') ;;
+          esac
+          if [[ "$line" =~ xfr#([0-9]+) ]]; then
+            done_files=${BASH_REMATCH[1]}
+          fi
+          now=$(date +%s)
+          if (( now != ${last_write:-0} )); then
+            write_status copying "Copying" "$pct" "$mbps" "$eta" "${done_files:-0}" "$to_copy" "Copying"
+            last_write=$now
+          fi
+        fi
+      done
+  rc=${PIPESTATUS[0]}
+  cat "$WORK/rsync.err" >>"$LOG_FILE"
+  FILES_COPIED=$(sed -n 's/^Number of regular files transferred: \([0-9,]*\).*/\1/p' "$WORK/rsync.out" | tr -d ,)
+  BYTES_COPIED=$(sed -n 's/^Total transferred file size: \([0-9,]*\).*/\1/p' "$WORK/rsync.out" | tr -d ,)
+  FILES_COPIED=${FILES_COPIED:-0}; BYTES_COPIED=${BYTES_COPIED:-0}
+  log "rsync exit $rc: copied $FILES_COPIED files, $BYTES_COPIED bytes"
+  if (( rc != 0 )); then
+    fail "Copy stopped (rsync error $rc): $(grep -v '^$' "$WORK/rsync.err" | tail -n1)"
+  fi
+else
+  log "nothing new to copy"
+fi
+
+if [[ "$FO_TEST" == 1 && -n "${FO_TEST_CORRUPT:-}" ]]; then
+  # Test hook: damage one copied file to prove verification catches it.
+  printf 'X' | dd of="$DEST/$FO_TEST_CORRUPT" bs=1 count=1 conv=notrunc status=none
+fi
+
+# --- 6. Verify ---------------------------------------------------------------------------
+
+if [[ "$FORCE_REVERIFY" == 1 ]]; then
+  log "re-verify requested: checking every file again"
+  : >"$VERIFIED_LIST"
+fi
+LC_ALL=C sort -u "$VERIFIED_LIST" >"$WORK/verified-sorted"
+LC_ALL=C comm -23 "$WORK/card-files" "$WORK/verified-sorted" >"$WORK/to-verify"
+mapfile -t TO_VERIFY <"$WORK/to-verify"
+n=${#TO_VERIFY[@]}
+FILES_VERIFIED=$(( FILES_TOTAL - n ))
+log "files to verify: $n (already verified: $FILES_VERIFIED)"
+
+if (( n > 0 )); then
+  write_status verifying "Verifying" 0 0 0 "$FILES_VERIFIED" "$FILES_TOTAL" "Verifying"
+  drop_caches
+
+  # Cumulative sizes (from the card) for progress.
+  declare -a CUM
+  total_bytes=0
+  for ((i = 0; i < n; i++)); do
+    sz=$(stat -c %s -- "$CARD_MNT/${TO_VERIFY[i]}" 2>/dev/null || echo 0)
+    total_bytes=$(( total_bytes + sz )); CUM[i]=$total_bytes
+  done
+
+  # hash_all ROOT OUT: one hash per line, in list order; MISSING if unreadable.
+  hash_all() {
+    local root="$1" out="$2" f h
+    : >"$out"
+    for f in "${TO_VERIFY[@]}"; do
+      if h=$(xxhsum -q -H2 -- "$root/$f" 2>/dev/null); then
+        h=${h%% *}; h=${h#\\}
+        echo "${h#XXH128 }" >>"$out"
+      else
+        echo MISSING >>"$out"
+      fi
+    done
+  }
+  hash_all "$CARD_MNT" "$WORK/hash-card" & pid_card=$!
+  hash_all "$DEST" "$WORK/hash-ssd" & pid_ssd=$!
+
+  vstart=$(date +%s)
+  while kill -0 "$pid_card" 2>/dev/null || kill -0 "$pid_ssd" 2>/dev/null; do
+    a=$(wc -l <"$WORK/hash-card" 2>/dev/null || echo 0)
+    b=$(wc -l <"$WORK/hash-ssd" 2>/dev/null || echo 0)
+    k=$(( a < b ? a : b ))
+    if (( k > 0 && total_bytes > 0 )); then
+      done_bytes=${CUM[k-1]}
+      pct=$(( done_bytes * 100 / total_bytes ))
+      el=$(( $(date +%s) - vstart )); (( el < 1 )) && el=1
+      mbps=$(( done_bytes / el / 1048576 ))
+      rate=$(( done_bytes / el )); (( rate < 1 )) && rate=1
+      eta=$(( (total_bytes - done_bytes) / rate ))
+      write_status verifying "Verifying" "$pct" "$mbps" "$eta" "$(( FILES_VERIFIED + k ))" "$FILES_TOTAL" "Verifying"
+    fi
+    sleep 1
+  done
+  wait "$pid_card"; wait "$pid_ssd"
+
+  if [[ "$FO_TEST" == 1 && -n "${FO_TEST_POWER_CUT_AFTER:-}" ]]; then
+    # Test hook: pretend power was lost after N files were recorded.
+    n=$FO_TEST_POWER_CUT_AFTER
+  fi
+
+  mapfile -t HC <"$WORK/hash-card"
+  mapfile -t HS <"$WORK/hash-ssd"
+  bad=0
+  bad_first=""
+  for ((i = 0; i < n; i++)); do
+    f=${TO_VERIFY[i]}
+    if [[ "${HC[i]:-}" == MISSING ]]; then
+      log "CARD READ ERROR: $f"
+      bad=$((bad + 1)); bad_first=${bad_first:-$f}
+    elif [[ "${HS[i]:-}" != "${HC[i]:-}" ]]; then
+      log "MISMATCH: $f (card ${HC[i]:-?}, ssd ${HS[i]:-?}), deleting the copy"
+      rm -f -- "$DEST/$f"
+      bad=$((bad + 1)); bad_first=${bad_first:-$f}
+    else
+      printf '%s\n' "$f" >>"$VERIFIED_LIST"
+      FILES_VERIFIED=$((FILES_VERIFIED + 1))
+    fi
+  done
+  sync
+  if [[ "$FO_TEST" == 1 && -n "${FO_TEST_POWER_CUT_AFTER:-}" ]]; then
+    log "test: simulated power cut"
+    FINISHED=1; kill -9 $$
+  fi
+  if (( bad > 0 )); then
+    fail "$bad file(s) did not verify (first: $bad_first). Bad copies were removed; re-insert the card to copy them again."
+  fi
+fi
+
+# --- 7. Check power -------------------------------------------------------------------
+
+THROTTLED_END=$(throttled)
+log "throttled at end: ${THROTTLED_END:-unknown}, cpu $(cpu_temp_c) C"
+if [[ -n "$THROTTLED_END" ]] && (( THROTTLED_END & 0x10001 )); then
+  WARNINGS+=("Power dipped during this run (throttled=$THROTTLED_END); every file still verified.")
+  log "warning: undervoltage flagged"
+fi
+
+# --- 8. Finish ----------------------------------------------------------------------------
+
+if (( FILES_VERIFIED != FILES_TOTAL )); then
+  fail "Only $FILES_VERIFIED of $FILES_TOTAL files are verified."
+fi
+
+gb=$(awk -v b="$(du -sb "$DEST" | cut -f1)" 'BEGIN { printf "%.1f", b / 1e9 }')
+if (( FILES_COPIED == 0 && n == 0 )); then
+  succeed "Nothing new. $FILES_TOTAL files · $gb GB on the SSD"
+fi
+succeed "$FILES_TOTAL files · $gb GB"

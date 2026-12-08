@@ -1,0 +1,6 @@
+[Unit]
+Description=Handle a request from the status screen
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/field-offload-request

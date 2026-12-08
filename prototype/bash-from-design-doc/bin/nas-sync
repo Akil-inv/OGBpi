@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# nas-sync: copy NAS folders to the vault SSD when the rig is powered at home.
+# Run by nas-sync.timer. It never deletes anything on the SSD, stays inside
+# its own folder and size limit, and gives way to a camera card at once
+# (field-offload stops this service when a card is inserted).
+set -uo pipefail
+
+FO_CONFIG="${FO_CONFIG:-/etc/field-offload.conf}"
+VAULT_UUID=""
+VAULT_MOUNT="/mnt/vault"
+NAS_SYNC_ENABLED=0
+NAS_SOURCE=""
+NAS_HOST=""
+NAS_DEST_DIR="NAS_SYNC"
+NAS_MAX_GB=300
+NAS_KEEP_FREE_GB=100
+NAS_ETHERNET_ONLY=0
+NAS_ETHERNET_IFACE="eth0"
+NAS_SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=10"
+# shellcheck disable=SC1090
+[[ -r "$FO_CONFIG" ]] && source "$FO_CONFIG"
+
+log() { echo "$(date '+%F %T') nas-sync: $*" | tee -a "${LOG_FILE:-/dev/null}" >&2; }
+skip() { log "skipped: $*"; exit 0; }
+
+[[ "$NAS_SYNC_ENABLED" == 1 ]] || skip "NAS_SYNC_ENABLED is not 1"
+[[ -n "$NAS_SOURCE" ]] || skip "NAS_SOURCE is empty"
+
+if systemctl list-units --state=active --no-legend 'field-offload@*' 2>/dev/null | grep -q .; then
+  skip "a card is being backed up"
+fi
+
+mountpoint -q "$VAULT_MOUNT" || skip "SSD not mounted"
+if [[ -n "$VAULT_UUID" && "$(findmnt -no UUID --target "$VAULT_MOUNT")" != "$VAULT_UUID" ]]; then
+  skip "the drive at $VAULT_MOUNT is not the vault"
+fi
+
+if [[ "$NAS_ETHERNET_ONLY" == 1 ]] && [[ "$(cat "/sys/class/net/$NAS_ETHERNET_IFACE/carrier" 2>/dev/null)" != 1 ]]; then
+  skip "Ethernet ($NAS_ETHERNET_IFACE) not connected"
+fi
+
+RSYNC_SSH=()
+if [[ "$NAS_SOURCE" == *:* && "$NAS_SOURCE" != /* ]]; then
+  host=${NAS_HOST:-${NAS_SOURCE%%:*}}
+  # shellcheck disable=SC2086
+  ssh $NAS_SSH_OPTS "${NAS_SOURCE%%:*}" true 2>/dev/null || skip "NAS ($host) not reachable over ssh"
+  RSYNC_SSH=(-e "ssh $NAS_SSH_OPTS")
+else
+  [[ -n "$NAS_HOST" ]] && ! ping -c1 -W3 "$NAS_HOST" >/dev/null 2>&1 && skip "NAS ($NAS_HOST) not reachable"
+  timeout 20 ls "$NAS_SOURCE" >/dev/null 2>&1 || skip "$NAS_SOURCE not readable (NAS share not mounted?)"
+fi
+
+DEST="$VAULT_MOUNT/$NAS_DEST_DIR"
+mkdir -p "$DEST/_logs"
+LOG_FILE="$DEST/_logs/$(date +%Y%m%d-%H%M%S).log"
+log "syncing $NAS_SOURCE -> $DEST"
+
+# Size limit: what is already there plus what would come must fit under
+# NAS_MAX_GB, and the SSD must keep its free margin for card dumps.
+used=$(du -sb "$DEST" | cut -f1)
+incoming=$(rsync -rtn --modify-window=2 --stats "${RSYNC_SSH[@]}" --exclude /_logs "$NAS_SOURCE" "$DEST/" 2>>"$LOG_FILE" \
+  | sed -n 's/^Total transferred file size: \([0-9,]*\).*/\1/p' | tr -d ,)
+[[ -n "$incoming" ]] || { log "could not compare the NAS with the SSD"; exit 1; }
+limit=$(( NAS_MAX_GB * 1000000000 ))
+free=$(df --output=avail -B1 "$VAULT_MOUNT" | tail -n1 | tr -d ' ')
+log "used $used, incoming $incoming, limit $limit, free $free"
+if (( used + incoming > limit )); then
+  log "stopped: NAS_SYNC would grow past NAS_MAX_GB=$NAS_MAX_GB. Raise the limit or sync fewer folders."
+  exit 1
+fi
+if (( incoming + NAS_KEEP_FREE_GB * 1000000000 > free )); then
+  log "stopped: the sync would leave less than NAS_KEEP_FREE_GB=$NAS_KEEP_FREE_GB GB free for card dumps"
+  exit 1
+fi
+
+rsync -rt --modify-window=2 --partial-dir=.rsync-partial --stats "${RSYNC_SSH[@]}" \
+  --exclude /_logs "$NAS_SOURCE" "$DEST/" >>"$LOG_FILE" 2>&1
+rc=$?
+log "rsync exit $rc"
+sync
+exit "$rc"

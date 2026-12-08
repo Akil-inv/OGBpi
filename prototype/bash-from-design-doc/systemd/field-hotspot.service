@@ -1,0 +1,11 @@
+[Unit]
+Description=Start a Wi-Fi hotspot when no known network is in range
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/field-hotspot
+
+[Install]
+WantedBy=multi-user.target

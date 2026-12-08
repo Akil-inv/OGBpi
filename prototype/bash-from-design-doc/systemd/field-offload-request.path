@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for requests from the status screen
+
+[Path]
+DirectoryNotEmpty=/run/field-offload/requests
+MakeDirectory=yes
+
+[Install]
+WantedBy=multi-user.target

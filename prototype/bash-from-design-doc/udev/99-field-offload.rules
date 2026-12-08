@@ -1,0 +1,5 @@
+# On the GO Backup: start one backup run per camera-card filesystem on a USB
+# device, and keep the desktop from automounting cards (the backup mounts them
+# read-only itself). The vault SSD is recognised and skipped by the script.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{ID_FS_TYPE}=="exfat|vfat", ENV{ID_FS_LABEL}!="VAULT", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{ID_FS_TYPE}=="exfat|vfat", TAG+="systemd", ENV{SYSTEMD_WANTS}+="field-offload@%k.service"

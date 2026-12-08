@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up camera card /dev/%I to the vault SSD
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/field-offload %I
+TimeoutStartSec=infinity
+IOSchedulingClass=best-effort
+IOSchedulingPriority=0

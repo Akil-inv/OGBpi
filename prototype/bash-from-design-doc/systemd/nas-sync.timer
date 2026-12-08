@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily NAS-to-SSD sync (catches up on the next boot if missed)
+
+[Timer]
+OnCalendar=*-*-* 03:00
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

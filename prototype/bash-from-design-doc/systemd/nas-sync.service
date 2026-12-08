@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy NAS folders to the vault SSD
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/nas-sync
+Nice=10
+IOSchedulingClass=idle

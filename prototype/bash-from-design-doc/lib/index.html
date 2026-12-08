@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>On the GO Backup</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: #111; color: #eee; }
+  #panel { min-height: 70vh; display: flex; flex-direction: column; justify-content: center;
+           align-items: center; text-align: center; padding: 24px; box-sizing: border-box; }
+  #panel.success { background: #0a7d32; }
+  #panel.failed  { background: #b3121b; }
+  h1 { font-size: 2.2rem; margin: 0 0 8px; letter-spacing: .02em; }
+  .big { font-size: 1.5rem; font-weight: 700; margin: 8px 0; }
+  .sub { opacity: .85; margin: 4px 0; }
+  .bar { width: 100%; max-width: 420px; height: 28px; background: #333; border-radius: 14px;
+         overflow: hidden; margin: 16px 0 8px; }
+  .bar > div { height: 100%; width: 0; background: #2f9be8; transition: width .5s; }
+  .warn { margin-top: 12px; padding: 8px 12px; background: rgba(0,0,0,.3); border-radius: 8px; }
+  section { padding: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  td, th { text-align: left; padding: 6px 4px; border-bottom: 1px solid #333; }
+  .ok { color: #4cd07d; } .no { color: #ff6b6b; }
+  #stale { display: none; text-align: center; background: #444; padding: 6px; }
+</style>
+</head>
+<body>
+<div id="stale">Lost contact with the rig. Retrying…</div>
+<div id="panel"><h1>Connecting…</h1></div>
+<section>
+  <h3>Recent runs</h3>
+  <table><thead><tr><th>When</th><th>Card</th><th>Result</th><th>Files</th></tr></thead>
+  <tbody id="hist"></tbody></table>
+</section>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const mins = (s) => s >= 60 ? Math.round(s / 60) + " min" : s + " s";
+
+function render(st) {
+  const p = $("panel");
+  p.className = st.state === "success" ? "success" : st.state === "failed" ? "failed" : "";
+  const card = st.card_label ? `<p class="sub">${esc(st.card_label)} · ${esc(st.card_id)}</p>` : "";
+  const warn = st.warnings ? `<p class="warn">${esc(st.warnings)}</p>` : "";
+  if (st.state === "success") {
+    p.innerHTML = `<h1>VERIFIED ✔</h1><p class="big">${esc(st.message)}</p>
+      <p class="big">SAFE TO FORMAT</p>${card}${warn}`;
+  } else if (st.state === "failed") {
+    p.innerHTML = `<h1>FAILED</h1><p class="big">DO NOT FORMAT</p>
+      <p class="sub">${esc(st.message)}</p>${card}`;
+  } else if (["starting", "copying", "verifying"].includes(st.state)) {
+    p.innerHTML = `<h1>${esc(st.phase || "Working")}</h1>${card}
+      <div class="bar"><div style="width:${st.percent || 0}%"></div></div>
+      <p class="big">${st.percent || 0}%</p>
+      <p class="sub">${st.mbps || 0} MB/s · ${mins(st.eta_s || 0)} left · ${st.files_done || 0} / ${st.files_total || 0} files</p>`;
+  } else {
+    p.innerHTML = `<h1>Ready</h1><p class="sub">Insert a card to start a backup.</p>`;
+  }
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/status.json", {cache: "no-store"});
+    render(await r.json());
+    $("stale").style.display = "none";
+  } catch (e) {
+    $("stale").style.display = "block";
+  }
+}
+
+async function history() {
+  try {
+    const rows = await (await fetch("/history.json", {cache: "no-store"})).json();
+    $("hist").innerHTML = rows.map((r) => `<tr><td>${esc(r.finished)}</td><td>${esc(r.card_label)}</td>
+      <td class="${r.result === "VERIFIED" ? "ok" : "no"}">${esc(r.result)}</td>
+      <td>${esc(r.files_verified)}/${esc(r.files_on_card)}</td></tr>`).join("");
+  } catch (e) {}
+}
+
+poll(); history();
+setInterval(poll, 2000);
+setInterval(history, 15000);
+</script>
+</body>
+</html>

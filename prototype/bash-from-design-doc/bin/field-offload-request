@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# field-offload-request: act on requests the status screen drops into
+# /run/field-offload/requests/ (run as root by field-offload-request.path).
+#   reverify  - hash every file on the last card again (card must still be in)
+#   shutdown  - power off cleanly
+# The screen deliberately has no format or delete request.
+set -uo pipefail
+
+FO_CONFIG="${FO_CONFIG:-/etc/field-offload.conf}"
+STATUS_DIR="/run/field-offload"
+# shellcheck disable=SC1090
+[[ -r "$FO_CONFIG" ]] && source "$FO_CONFIG"
+REQ="$STATUS_DIR/requests"
+
+for f in "$REQ"/*; do
+  [[ -e "$f" ]] || continue
+  name=$(basename "$f")
+  rm -f -- "$f"
+  case "$name" in
+    reverify)
+      dev=$(sed -n 's/.*"device":"\([A-Za-z0-9]*\)".*/\1/p' "$STATUS_DIR/status.json" 2>/dev/null)
+      if [[ -z "$dev" || ! -b "/dev/$dev" ]]; then
+        echo "re-verify: the last card (${dev:-none}) is no longer inserted" >&2
+        continue
+      fi
+      if systemctl is-active --quiet "field-offload@$dev.service"; then
+        echo "re-verify: a run for $dev is already in progress" >&2
+        continue
+      fi
+      touch "$STATUS_DIR/reverify-$dev"
+      systemctl start --no-block "field-offload@$dev.service"
+      ;;
+    shutdown)
+      systemctl --no-block poweroff
+      ;;
+    *)
+      echo "ignoring unknown request: $name" >&2
+      ;;
+  esac
+done

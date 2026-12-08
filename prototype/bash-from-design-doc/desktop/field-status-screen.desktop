@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=On the GO Backup status
+Exec=/usr/bin/python3 /usr/local/lib/field-offload/field-status-screen.py
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
