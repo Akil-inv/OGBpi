@@ -179,6 +179,7 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
+#[allow(deprecated)] // libc::time_t on musl
 /// Local time parts for folder names: ("2026-12-20", "0614", "06:14 IST").
 pub fn local_time(t: u64) -> (String, String, String) {
     let tt = t as libc::time_t;
@@ -512,6 +513,11 @@ impl Core {
             + "\n";
         fsutil::atomic_write(&dir.join("SESSION.txt"), new.as_bytes()).map_err(|e| e.to_string())?;
         Ok(json!({"ok": true}))
+    }
+
+    /// Ask the active run to stop cleanly (shutdown during a backup).
+    pub fn stop_run(&self) {
+        self.st.lock().unwrap().stop_flag.store(true, Ordering::SeqCst);
     }
 
     /// Clean shutdown sequence (also run on SIGTERM). With a run active, `force` is needed.

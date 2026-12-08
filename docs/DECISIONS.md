@@ -119,7 +119,7 @@ The split is by role:
 | Area | Decision |
 |---|---|
 | Code layout | One Cargo workspace: shared core crate (status schema, config, journals, upload-rule types) + programs `fo-engine`, `fo-ctl`, `fo-health`. Python package for screen, checks, geotag |
-| Source of truth | Plain, append-only files on the vault: per-card ledger (`verified.txt`, `recon.json`) and per-session `.xxh128` manifests and `owner.json`, plus check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
+| Source of truth | Plain, append-only files on the vault: per-card ledger (`verified.txt`, `recon.json`) and per-session `.xxh128` manifests and `owner.jsonl`, plus check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
 | Fast lookups | SQLite index on the boot card data partition. Always rebuildable from the vault files |
 | How parts talk | `status.json` (versioned schema), heartbeat files, journals. Requests only through `fo-ctl`. No network sockets on the rig |
 | Config | One TOML setup file (`ogbpi.toml`): users and settings, read-only to the core and L3. Shot-check thresholds live in config, so tuning doesn't need code changes |
@@ -367,8 +367,8 @@ and which vaults hold its folder.
 - Out of the box: one user, "Owner", and the defaults below.
 
 ### Users and card owners
-- Each **photo** has an owner, stored as data in `.offload/owner.json` in the
-  card folder (append-only).
+- Each **photo** has an owner, stored as data in `.offload/owner.jsonl` in the session
+  folder (append-only).
 - **Folders on the vault stay neutral** (no user in the path), so correcting a
   wrong owner is a new record, never a file move.
 - How photos get their owner: chosen on screen at each insert (below).
@@ -378,7 +378,7 @@ and which vaults hold its folder.
   only those new files, with the card's folder structure kept. No new files → no
   folder, just green.
 - **The session folder is the user's unit: it is what moves to the NAS.** It is
-  self-contained: photos, `.xxh128` manifest, owner, and (later) the tags, marks
+  self-contained: photos, `.xxh128` manifest, owner (`owner.jsonl`), and (later) the tags, marks
   and location sidecars for those photos. Nothing a session needs lives outside it.
 - **Import by session at home:** plug the vault into the Mac or NAS, open
   `DUMPS/`, import each session folder as a unit.
@@ -392,7 +392,7 @@ and which vaults hold its folder.
   vault and is never moved.
 - **Owner is per session:** on insert the screen shows the session's photos (from
   the verified vault copies, never from the card) with the profile buttons; one tap
-  sets the owner, recorded append-only in the session's `.offload/owner.json`.
+  sets the owner, recorded append-only in the session's `.offload/owner.jsonl`.
   The backup never waits; an unanswered session is "Unassigned" with a reminder.
 - Mixed photos within one session are sorted on the NAS, not on the rig.
 - **A session moved off the vault while its card is still unformatted:** if that
@@ -554,7 +554,7 @@ VAULT/
   DUMPS/<YYYY-MM-DD_HHMM>_<label>_<short card ID>/   one folder per insert (session): moves to the NAS
     DCIM/...                                         only the new files, card structure kept
     SESSION.txt                                      visible summary: owner, card, time, counts, verified
-    .offload/manifest.xxh128, owner.json
+    .offload/manifest.xxh128, owner.jsonl
   _logs/history.tsv, runs/<run log>, health.html, health.log
 ```
 
@@ -579,7 +579,7 @@ The only way the Python layer can ask the core to act.
 |---|---|---|---|
 | `status` | anyone | none | Read-only status |
 | `answer <question> <option> [--confirm]` | screen | Question open, disk present, option offered. **Vault needs `--confirm`** (the double-tap is enforced by the core too, so a screen bug or a bump can't write to a camera card) | Classifies the disk |
-| `set-owner <session> <user>` | screen | Session exists, user in profiles | Appends to `owner.json`, rewrites `SESSION.txt` |
+| `set-owner <session> <user>` | screen | Session exists, user in profiles | Appends to `owner.jsonl`, rewrites `SESSION.txt` |
 | `reverify` | screen | Card inserted, nothing else running | Queues a card re-verify |
 | `flight on\|off` | screen | none | Radios off/on, confirmed by read-back |
 | `flight restore` | boot unit (root only) | none | Applies the saved state |

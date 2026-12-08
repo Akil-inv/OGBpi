@@ -16,3 +16,4 @@ pub mod identity;
 pub mod ledger;
 pub mod question;
 pub mod scan;
+pub mod server;

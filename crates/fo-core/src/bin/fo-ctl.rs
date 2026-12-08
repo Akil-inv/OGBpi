@@ -1,0 +1,53 @@
+//! fo-ctl: the only way other programs ask the core to act.
+//!
+//!   fo-ctl status
+//!   fo-ctl answer <question-id> camera|vault [--confirm]
+//!   fo-ctl set-owner <session> <user>
+//!   fo-ctl shutdown [--force]
+//!   fo-ctl disk added|removed <device>          (udev, root only)
+//!
+//! Prints the core's JSON reply. Exit codes: 0 done, 1 refused, 2 usage,
+//! 3 the core is not reachable.
+
+use std::path::PathBuf;
+
+use fo_core::server::{self, PROTOCOL};
+use serde_json::{json, Value};
+
+fn usage() -> ! {
+    eprintln!(
+        "usage: fo-ctl status | answer <id> camera|vault [--confirm] | set-owner <session> <user> \
+         | shutdown [--force] | disk added|removed <device>"
+    );
+    std::process::exit(2)
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |f: &str| a.iter().any(|x| x == f);
+    let pos: Vec<&str> = a.iter().filter(|x| !x.starts_with("--")).map(String::as_str).collect();
+    let req: Value = match pos.as_slice() {
+        ["status"] => json!({"cmd": "status"}),
+        ["answer", id, choice] => {
+            json!({"cmd": "answer", "id": id.parse::<u64>().unwrap_or_else(|_| usage()), "choice": choice, "confirm": flag("--confirm")})
+        }
+        ["set-owner", session, user] => json!({"cmd": "set-owner", "session": session, "user": user}),
+        ["shutdown"] => json!({"cmd": "shutdown", "force": flag("--force")}),
+        ["disk", "added", dev] => json!({"cmd": "disk-added", "dev": dev}),
+        ["disk", "removed", dev] => json!({"cmd": "disk-removed", "dev": dev}),
+        _ => usage(),
+    };
+    let mut req = req;
+    req["v"] = json!(PROTOCOL);
+    let sock = PathBuf::from(std::env::var("FO_SOCKET").unwrap_or("/run/ogbpi/core.sock".into()));
+    match server::request(&sock, &req) {
+        Ok(reply) => {
+            println!("{}", serde_json::to_string_pretty(&reply).unwrap_or_default());
+            std::process::exit(if reply["ok"] == true { 0 } else { 1 });
+        }
+        Err(e) => {
+            eprintln!("fo-ctl: the core is not reachable ({}): {e}", sock.display());
+            std::process::exit(3);
+        }
+    }
+}

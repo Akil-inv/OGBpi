@@ -239,3 +239,34 @@ pub fn camera_bytes(root: &Path) -> u64 {
         .and_then(|rd| rd.flatten().find(|e| e.file_name().eq_ignore_ascii_case("DCIM")));
     dcim.map(|e| walk(&e.path())).unwrap_or(0)
 }
+
+/// Disks present at start-up (USB `sd*`): partitions, or the whole disk if it
+/// has none. The core then treats each as if udev had just announced it.
+pub fn present_usb_disks() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir("/sys/block") else { return out };
+    let mut disks: Vec<String> = rd
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("sd"))
+        .collect();
+    disks.sort();
+    for d in disks {
+        let base = Path::new("/sys/block").join(&d);
+        let mut parts: Vec<String> = fs::read_dir(&base)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.starts_with(&d) && base.join(n).join("partition").exists())
+                    .collect()
+            })
+            .unwrap_or_default();
+        parts.sort();
+        if parts.is_empty() {
+            out.push(PathBuf::from("/dev").join(&d));
+        } else {
+            out.extend(parts.into_iter().map(|p| PathBuf::from("/dev").join(p)));
+        }
+    }
+    out
+}
