@@ -218,29 +218,21 @@ How the core decides whether a plugged-in disk is the vault or a camera card,
 and how it keeps the vault's identity and state intact. Guided by the user the
 first time; automatic after that.
 
-### Classification when a disk appears
-```
-Disk appears
-│
-├─ Has a vault marker (.ogbpi/vault.json) with matching filesystem UUID?
-│   └─ yes → it's a known vault → adopt automatically (no prompt)
-│            (a marker whose UUID doesn't match = a copy/restore → treated as unknown, below)
-│
-├─ A vault is already active?
-│   └─ yes → everything else is a camera card
-│            (except a disk with any vault marker: "Second vault ignored", never backed up)
-│
-├─ Size ≤ VAULT_MIN_SIZE (default 512 GB)?
-│   └─ yes → camera card. Never offered as a vault
-│
-└─ Size > VAULT_MIN_SIZE, no vault active → ASK on screen: "Use this disk as the VAULT?"
-    ├─ looks like a camera card (DCIM folder, camera files) → refuse: "This looks like a camera card"
-    ├─ empty → enroll after one tap
-    └─ has files → enroll only after double-tap confirm
-```
+### Classification when a disk appears: size decides
 
-- `VAULT_MIN_SIZE` is a setting. Lower it for testing with a small USB drive;
-  raise it if a camera card bigger than 512 GB is ever bought.
+| Disk size | It is | What happens |
+|---|---|---|
+| **≤ 512 GB** (`VAULT_MIN_SIZE`) | **Camera card** | Always. Backed up. Never offered as a vault, never written to |
+| **> 512 GB**, known (marker + matching UUID) | **Vault** | Adopted automatically: at boot, after a loose cable or UAS drop-out, with no screen |
+| **> 512 GB**, new (no marker) | **Vault, to enroll** | Screen asks once: "Use this disk as the VAULT?" One tap if empty, double-tap if it already has files |
+| **> 512 GB** while a vault is already active | Ignored | "Second vault ignored". Never backed up, never written to |
+
+One guard stays: a large disk that has a camera `DCIM` folder is refused as a
+vault ("This looks like a camera card"), so a card is never written to even if
+a camera card over 512 GB is ever bought.
+
+- `VAULT_MIN_SIZE` is a setting (default 512 GB). Lower it for testing with a
+  small USB drive; raise it if a camera card bigger than 512 GB is ever bought.
 - **Enrolling** writes the marker atomically (temp file, fsync, rename): vault ID,
   enrollment date, filesystem UUID. The **vault holds its own identity**; the boot
   card only mirrors it, so a reflashed boot card loses nothing.
@@ -253,7 +245,7 @@ Disk appears
 - Vault removed: the vault slot is empty. Any backup in progress goes red.
 - **The same vault coming back** (loose cable, UAS drop-out) is re-adopted silently.
   An interrupted backup retries.
-- Any other disk is classified again from the top.
+- Any other disk is classified by size, as above.
 
 ### Known vault: what the core checks on every attach
 - **Quick check (seconds):** marker + UUID, then the file list (path, size,
