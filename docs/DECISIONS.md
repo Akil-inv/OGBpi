@@ -370,25 +370,21 @@ and which vaults hold its folder.
   wrong owner is a new record, never a file move.
 - How photos get their owner: chosen on screen at each insert (below).
 
-### Photo owner: per photo, chosen on screen at each insert
-One card format can hold photos from more than one person (a card used by one
-person, then handed to another mid-session). Ownership is therefore **per
-photo**, not per card.
+### Photo owner: one tap per insert
+A card can be used by one person and then another (different sessions), so the
+owner is set **per insert**, not per card.
 
 - **Each insert is a batch:** the files new since that card's last backup.
 - **On insert** the screen shows the batch's photos (from the verified vault
   copies, never from the card) with the user profiles as buttons. One tap files
-  the whole batch under one person.
-- **Mixed batch:** split on the timeline. Tap the first photo of the next person
-  and choose "From here: <person>". Splits are by photo timestamp.
-- **Suggestion by camera body (optional):** a profile may list its camera bodies
-  (EXIF make, model and serial number: standard fields, camera-agnostic). The rig
-  then pre-suggests the owner per photo; the user still confirms with one tap.
-- **The backup never waits for this.** Unanswered photos are "Unassigned" and the
-  screen keeps a reminder. Owners can be set or corrected later.
-- **Recorded per file** as append-only entries in `.offload/owner.json`
-  (file range → owner, who set it, when). A correction is a new entry; files never move.
-- At home, the NAS copy (or the P2 sync) files each photo under its owner.
+  the whole batch under that person.
+- **Mixed photos within one batch** are not handled on the rig; they are sorted
+  on the NAS.
+- **The backup never waits for this.** An unanswered batch is "Unassigned" and the
+  screen keeps a reminder. The owner can be set or corrected later.
+- **Recorded** as append-only entries in `.offload/owner.json` (batch → owner, when
+  set). A correction is a new entry; files never move.
+- At home, the NAS copy (or the P2 sync) files each batch under its owner.
 
 ### Backup run
 **Before writing anything**
