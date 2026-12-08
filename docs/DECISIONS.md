@@ -364,22 +364,31 @@ and which vaults hold its folder.
 - Out of the box: one user, "Owner", and the defaults below.
 
 ### Users and card owners
-- Each card has an **owner**, stored as data: in the card registry and in
-  `.offload/owner.json` (append-only history of owner changes) in the card folder.
+- Each **photo** has an owner, stored as data in `.offload/owner.json` in the
+  card folder (append-only).
 - **Folders on the vault stay neutral** (no user in the path), so correcting a
-  wrong owner is a new record, never a file move. At home the NAS copy files each
-  card folder under its owner.
-- How a new card gets its owner: chosen on screen from its photos (below).
+  wrong owner is a new record, never a file move.
+- How photos get their owner: chosen on screen at each insert (below).
 
-### Card owner: chosen on screen from the photos
-- When a new card is backing up, the screen shows thumbnails of its photos as
-  they land on the vault (from the verified vault copies, never from the card),
-  with the user profiles as buttons. The user touches a profile to file the card
-  under that person.
-- **The backup never waits for this.** Until someone taps, the card is
-  "Unassigned" and the screen keeps a reminder. The owner can be set or
-  corrected later; it is a new record in `owner.json`, never a file move.
-- A known card keeps its owner; no question.
+### Photo owner: per photo, chosen on screen at each insert
+One card format can hold photos from more than one person (a card used by one
+person, then handed to another mid-session). Ownership is therefore **per
+photo**, not per card.
+
+- **Each insert is a batch:** the files new since that card's last backup.
+- **On insert** the screen shows the batch's photos (from the verified vault
+  copies, never from the card) with the user profiles as buttons. One tap files
+  the whole batch under one person.
+- **Mixed batch:** split on the timeline. Tap the first photo of the next person
+  and choose "From here: <person>". Splits are by photo timestamp.
+- **Suggestion by camera body (optional):** a profile may list its camera bodies
+  (EXIF make, model and serial number: standard fields, camera-agnostic). The rig
+  then pre-suggests the owner per photo; the user still confirms with one tap.
+- **The backup never waits for this.** Unanswered photos are "Unassigned" and the
+  screen keeps a reminder. Owners can be set or corrected later.
+- **Recorded per file** as append-only entries in `.offload/owner.json`
+  (file range → owner, who set it, when). A correction is a new entry; files never move.
+- At home, the NAS copy (or the P2 sync) files each photo under its owner.
 
 ### Backup run
 **Before writing anything**
