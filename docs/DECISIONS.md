@@ -218,33 +218,40 @@ How the core decides whether a plugged-in disk is the vault or a camera card,
 and how it keeps the vault's identity and state intact. Guided by the user the
 first time; automatic after that.
 
-### Classification when a disk appears: checks in order
+### Classification when a disk appears
 
-The core decides on its own only in the clear cases (checks 1 and 4). In every
-other case **the core does not decide: it asks the user**, and then carries out
-the answer.
+**Rule 1: a vault is active → every new disk is a camera card. No question.**
+- One exception, decided by the core: a disk that carries a vault marker is
+  never backed up as a card ("Second vault ignored"), so a whole vault is never
+  copied into the active one.
 
-| # | Check | If yes | If no |
-|---|---|---|---|
-| 1 | **Size ≤ 512 GB** (`VAULT_MIN_SIZE`)? | **Camera card.** Backed up, never written to. Stop | Go to 2 |
-| 2 | Has a vault marker (`.ogbpi/vault.json`)? | Go to 3 | Go to 5 |
-| 3 | Marker's filesystem UUID matches the disk? | Go to 4 | It's a copy or restore: treat as unknown. Go to 5 |
-| 4 | Is another vault already active? | Go to 5 (unknown) | **Known vault: adopted automatically** (boot, loose cable, UAS drop-out, no screen needed). Stop |
-| 5 | **Unknown large disk: ask the user** (see below) | | |
+**Rule 2: no vault active →**
 
-### What the question shows
-
-| Situation | Options offered | Indicator shown with the question |
+| # | Check | Result |
 |---|---|---|
-| Another vault is already active | **Camera card** / **Ignore** | "A vault is already in use" |
-| Disk has camera files (`DCIM`), camera files total **> 512 GB** | **Vault** / **Camera card** | Info: "Has 740 GB of camera files, more than any card holds. Probably copied files" |
-| Disk has camera files, camera files total **≤ 512 GB** | **Vault** / **Camera card** | **Amber warning**: "This looks like a camera card. Choosing Vault will write to it" |
-| No camera files, disk empty | **Vault** / **Camera card** | "Empty disk" |
-| No camera files, disk has other files | **Vault** / **Camera card** | "Disk has 120 GB of files" |
+| 1 | Known vault (marker + matching filesystem UUID)? | **Adopted automatically** (boot, loose cable, UAS drop-out, no screen needed) |
+| 2 | Known camera card (UUID remembered from an earlier answer)? | **Camera card.** Waits for a vault ("Insert the vault"), then backs up |
+| 3 | Anything else | **Ask the user**: Vault or Camera card |
 
-- The indicator is a warning, not a block: the user can still choose Vault.
+This covers the two real situations: a card arrives before any vault, and the
+vault is being replaced (including by a smaller disk).
+
+**Size is the suggestion, not the decision.** The question pre-highlights the
+likely answer; the user decides.
+
+| Situation | Suggested | Indicator shown with the question |
+|---|---|---|
+| Size ≤ 512 GB (`VAULT_MIN_SIZE`) | Camera card | "512 GB or smaller: usually a camera card" |
+| Size > 512 GB, empty | Vault | "Empty disk" |
+| Size > 512 GB, other files | Vault | "Disk has 120 GB of files" |
+| Has camera files (`DCIM`) totalling > 512 GB | Vault | Info: "Has 740 GB of camera files, more than any card holds. Probably copied files" |
+| Has camera files totalling ≤ 512 GB | Camera card | **Amber warning**: "This looks like a camera card. Choosing Vault will write to it" |
+
+- Indicators are warnings, not blocks.
 - Choosing **Vault** writes to the disk, so it needs a **double-tap**.
-  **Camera card** and **Ignore** are one tap (read-only, harmless).
+  **Camera card** is one tap (read-only, harmless).
+- Both arrive together with no vault active (e.g. power-on with a new vault and a
+  card): two questions, shown one after the other.
 
 ### Asking the user (core ↔ screen)
 1. The core posts a **question** in `status.json`: question ID, disk name, label,
@@ -252,8 +259,8 @@ the answer.
 2. The screen (L3) shows it and relays the tap: `fo-ctl answer <question-id> <option>`.
 3. The core checks the answer (same disk still present, question still open,
    option was offered), then acts.
-4. **No answer never means a default.** The disk waits, untouched. Other camera
-   cards keep backing up meanwhile. Several questions are shown one after another.
+4. **No answer never means a default.** The disk waits, untouched. Several
+   questions are shown one after another.
 5. **Disk pulled before an answer:** the question is cancelled; a late tap is
    rejected (ID no longer open).
 6. **Answers are remembered**, so each disk is asked about once:
@@ -261,8 +268,7 @@ the answer.
    card (nothing is ever written to a card).
 7. **Every answer is logged** (when, which disk, which option, which indicator was shown).
 
-- `VAULT_MIN_SIZE` is a setting (default 512 GB). Lower it for testing with a
-  small USB drive; raise it if a camera card bigger than 512 GB is ever bought.
+- `VAULT_MIN_SIZE` (default 512 GB) only sets the suggestion.
 - **Enrolling** writes the marker atomically (temp file, fsync, rename): vault ID,
   enrollment date, filesystem UUID. The **vault holds its own identity**; the boot
   card only mirrors it, so a reflashed boot card loses nothing.
@@ -275,7 +281,7 @@ the answer.
 - Vault removed: the vault slot is empty. Any backup in progress goes red.
 - **The same vault coming back** (loose cable, UAS drop-out) is re-adopted silently.
   An interrupted backup retries.
-- Any other disk is classified by size, as above.
+- Until a vault is active again, any new disk goes through Rule 2.
 
 ### Known vault: what the core checks on every attach
 - **Quick check (seconds):** marker + UUID, then the file list (path, size,
