@@ -118,23 +118,22 @@ zone and time, and a **temperature chip** that appears only when the rig is warm
 
 ## Navigation model
 
-The screen is **event-driven when something happens, and free to browse otherwise.**
+**While the core is working, the screen stays on its progress. Otherwise every
+screen is open to browse.** Expected: about 15 + 15 minutes a day of locked time.
 
-- **Live screens** (driven by events): Ready, Insert the vault, Disk question,
-  Copying, Card done, Re-verifying, Verdict.
-- **Browse screens** (driven by the user): Photos, History, Alerts, System,
-  Settings (view only), Location (later), About.
-
-Rules:
-1. **Every screen is reachable from every other** through the nav and the Menu.
-2. **Events that need the user take over at once**, even while browsing: disk
-   question, Card done, verdict (green, red, vault full).
-3. **Progress updates don't take over.** While browsing during a run, a **live
-   chip** in the top bar shows it ("Copying 63%"); tapping it returns to the live screen.
-4. **Live is always one tap away:** the live chip, or Home in the nav.
-5. **Back to live after 2 minutes without a touch** while browsing
-   (`SCREEN_BROWSE_TIMEOUT_MIN`, a setting).
-6. **A takeover loses nothing:** Back returns to where the user was browsing.
+- **Locked (fixed on progress):** copying and proof, re-verify, photo scanning
+  (shot checks and thumbnails).
+- **Still available while locked:**
+  - **Flight mode** (✈ chip, double-tap): core-zone rules can't wait.
+  - **Shut down** (double-tap; stops the run cleanly).
+  - **The run's own actions:** owner picker, disk question, "Remove the card".
+- **Not locked: the overnight vault check.** It pauses when the screen is touched
+  and resumes after 15 minutes without a touch, so the lodge evening stays free
+  for browsing.
+- **Free (not working):** every screen is reachable through the nav and the Menu.
+  When a card is inserted or a question appears, the screen switches to it.
+- When a run finishes, the screen shows the verdict; from there everything is
+  open again.
 
 Nav (2×2, proposed):
 
@@ -198,4 +197,4 @@ Nav (2×2, proposed):
 2. Phase: is anything marked T not needed for the trip, or anything marked L needed?
 3. Nav: **Home, Photos, Menu, Power**, with Flight and Re-verify in the Menu
    (Flight also on the ✈ chip). OK?
-4. Back to live after **2 minutes** without a touch while browsing. OK?
+4. The overnight vault check does not lock the screen (pauses on touch). OK?
