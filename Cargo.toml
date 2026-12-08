@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/fo-core"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "Proprietary"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
