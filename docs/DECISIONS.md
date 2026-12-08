@@ -518,6 +518,26 @@ before the system shuts down, so no route can skip it:
   marked interrupted (not safe to format); the next insert continues.
 - **Bank dies or cable pulled:** the power-cut path (recoverable).
 
+**Safe shutdown is independent of the screen.** It is run by `fo-core` and
+systemd; the Pi's power button, idle shutdown, the overnight check finishing and
+`sudo poweroff` all use the same sequence, with or without a working screen app.
+
+| Disk | Protection at shutdown |
+|---|---|
+| Camera card | Read-only at block level and mounted read-only: shutdown can't harm it |
+| Vault | Run stopped cleanly, files fsynced, `sync`, unmounted **before** power is cut |
+| Boot card: OS | Read-only (overlayfs) |
+| Boot card: data | ext4 with journal, unmounted cleanly by systemd |
+
+- **Vault won't unmount** (stuck USB link): wait up to 60 s, then remount it
+  read-only (flushes everything) and power off. The quick check runs next attach.
+- **Headless signal:** the green LED shows a distinct shutdown pattern, then goes
+  dark. **Screen dark and LED off = safe to unplug.** `POWER_OFF_ON_HALT=1` then
+  cuts the board's power.
+- **Limit:** a cable pulled during a write can never be zero-risk on exFAT (no
+  journal). Per-file fsync, atomic renames, append-only lists and the next run's
+  checks mean nothing is lost, but the run must be redone.
+
 ### Idle shutdown
 - **After 15 minutes idle** (`IDLE_SHUTDOWN_MIN`, default 15, a setting) the rig
   shuts down through the clean sequence, to save the bank.

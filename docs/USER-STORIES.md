@@ -135,7 +135,7 @@ screen is open to browse.** Expected: about 15 + 15 minutes a day of locked time
 - When a run finishes, the screen shows the verdict; from there everything is
   open again.
 
-Nav (2×2, proposed):
+Nav (2×2, agreed):
 
 | Button | Opens |
 |---|---|
@@ -195,5 +195,3 @@ Nav (2×2, proposed):
 ## Open for the owner
 1. Missing stories?
 2. Phase: is anything marked T not needed for the trip, or anything marked L needed?
-3. Nav: **Home, Photos, Menu, Power**, with Flight and Re-verify in the Menu
-   (Flight also on the ✈ chip). OK?
