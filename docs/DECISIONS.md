@@ -218,18 +218,21 @@ How the core decides whether a plugged-in disk is the vault or a camera card,
 and how it keeps the vault's identity and state intact. Guided by the user the
 first time; automatic after that.
 
-### Classification when a disk appears: size decides
+### Classification when a disk appears: checks in order
 
-| Disk size | It is | What happens |
-|---|---|---|
-| **≤ 512 GB** (`VAULT_MIN_SIZE`) | **Camera card** | Always. Backed up. Never offered as a vault, never written to |
-| **> 512 GB**, known (marker + matching UUID) | **Vault** | Adopted automatically: at boot, after a loose cable or UAS drop-out, with no screen |
-| **> 512 GB**, new (no marker) | **Vault, to enroll** | Screen asks once: "Use this disk as the VAULT?" One tap if empty, double-tap if it already has files |
-| **> 512 GB** while a vault is already active | Ignored | "Second vault ignored". Never backed up, never written to |
+The core runs these checks in order and stops at the first one that decides.
 
-One guard stays: a large disk that has a camera `DCIM` folder is refused as a
-vault ("This looks like a camera card"), so a card is never written to even if
-a camera card over 512 GB is ever bought.
+| # | Check | If yes | If no |
+|---|---|---|---|
+| 1 | **Size ≤ 512 GB** (`VAULT_MIN_SIZE`)? | **Camera card.** Backed up, never written to. Stop | Go to 2 |
+| 2 | Has a vault marker (`.ogbpi/vault.json`)? | Go to 3 | Go to 5 |
+| 3 | Marker's filesystem UUID matches the disk? | Go to 4 | It's a copy or restore: treat as new. Go to 5 |
+| 4 | Is another vault already active? | **Ignored**: "Second vault ignored". Never backed up, never written to. Stop | **Known vault: adopted automatically** (boot, loose cable, UAS drop-out, no screen needed). Stop |
+| 5 | Has a camera `DCIM` folder? | **Refused as vault**: "This looks like a camera card". Not backed up either (it's over the size limit); the owner decides. Stop | Go to 6 |
+| 6 | Is another vault already active? | **Ignored**: "Second vault ignored". Stop | Go to 7 |
+| 7 | Is the disk empty? | Screen: "Use this disk as the VAULT?" **One tap** to enroll | Screen: same question, **double-tap** to enroll (it already has files) |
+
+Enrolling needs the screen. Until it's confirmed, nothing is written to the disk.
 
 - `VAULT_MIN_SIZE` is a setting (default 512 GB). Lower it for testing with a
   small USB drive; raise it if a camera card bigger than 512 GB is ever bought.
