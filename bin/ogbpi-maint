@@ -1,0 +1,71 @@
+#!/bin/bash
+# ogbpi-maint: maintenance over SSH (root).
+#
+#   ogbpi-maint mirror on [port]   show the screen in a tablet/phone browser (prints a one-time link)
+#   ogbpi-maint mirror off
+#   ogbpi-maint on                 maintenance mode: OS writable (for updates), then reboot
+#   ogbpi-maint off                field mode: OS read-only (overlay), then reboot
+#   ogbpi-maint status
+set -euo pipefail
+
+RUN=/run/ogbpi
+MIRROR=$RUN/mirror.json
+
+need_root() { [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 2; }; }
+
+flight_on() {
+  [ -f "$RUN/status.json" ] && python3 -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("flight") or {}).get("on") else 1)' "$RUN/status.json"
+}
+
+mirror_on() {
+  local port="${1:-8090}"
+  if flight_on; then
+    echo "Flight mode is on: the mirror needs Wi-Fi. Turn flight mode off first." >&2
+    exit 1
+  fi
+  local code
+  code=$(python3 -c 'import secrets; print(f"{secrets.randbelow(10**6):06d}")')
+  umask 027
+  printf '{"code": "%s", "port": %d}\n' "$code" "$port" > "$MIRROR.tmp"
+  chgrp ogbpi "$MIRROR.tmp"
+  mv "$MIRROR.tmp" "$MIRROR"
+  nft add element inet ogbpi mirror_ports "{ $port }" 2>/dev/null || true
+  echo "Mirror on (until reboot, or 'ogbpi-maint mirror off'). Open once, on the tablet:"
+  for ip in $(hostname -I); do
+    case "$ip" in *:*) continue ;; esac
+    echo "  http://$ip:$port/?code=$code"
+  done
+  echo "The code works once; run this again for another device."
+}
+
+mirror_off() {
+  local port
+  port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$MIRROR" 2>/dev/null || echo 8090)
+  rm -f "$MIRROR"
+  nft delete element inet ogbpi mirror_ports "{ $port }" 2>/dev/null || true
+  echo "Mirror off."
+}
+
+overlay() {
+  # raspi-config: do_overlayfs 0 = read-only on, 1 = off. (Confirm on the device.)
+  raspi-config nonint do_overlayfs "$1"
+  echo "Done. Reboot to apply: sudo reboot"
+}
+
+case "${1:-status}" in
+  mirror)
+    need_root
+    case "${2:-}" in
+      on) mirror_on "${3:-}" ;;
+      off) mirror_off ;;
+      *) echo "usage: ogbpi-maint mirror on [port] | off" >&2; exit 2 ;;
+    esac ;;
+  on) need_root; overlay 1; echo "Maintenance mode: the OS will be writable after reboot." ;;
+  off) need_root; overlay 0; echo "Field mode: the OS will be read-only after reboot." ;;
+  status)
+    if grep -q ' / overlay' /proc/mounts; then echo "OS: read-only (field mode)"; else echo "OS: writable (maintenance mode)"; fi
+    if [ -f "$MIRROR" ]; then echo "Mirror: on"; else echo "Mirror: off"; fi
+    systemctl --no-pager --plain is-active fo-core fo-health fo-screen 2>/dev/null | paste -sd' ' | sed 's/^/Services (core health screen): /'
+    ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
+esac

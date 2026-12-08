@@ -3,3 +3,5 @@ ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*", ENV{ID_FS_TYPE}!="", RUN+="/us
 ACTION=="remove", SUBSYSTEM=="block", KERNEL=="sd*", RUN+="/usr/local/bin/fo-ctl disk removed $devnode"
 # Flight mode: a radio that appears late (driver loaded after boot) gets the saved setting at once.
 ACTION=="add", SUBSYSTEM=="rfkill", RUN+="/usr/local/bin/fo-core --flight-restore"
+# The screen app (group video) may dim the backlight.
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"

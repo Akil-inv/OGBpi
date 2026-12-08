@@ -2,7 +2,7 @@
 # stop the run, unmount the card, sync and unmount the vault (up to 60 s).
 [Unit]
 Description=OGBpi core
-After=local-fs.target fo-flight-restore.service
+After=local-fs.target systemd-tmpfiles-setup.service fo-flight-restore.service
 
 [Service]
 Type=notify
@@ -11,8 +11,6 @@ Restart=always
 RestartSec=2
 WatchdogSec=30
 TimeoutStopSec=90
-RuntimeDirectory=ogbpi
-RuntimeDirectoryPreserve=yes
 
 [Install]
 WantedBy=multi-user.target

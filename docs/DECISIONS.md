@@ -459,7 +459,7 @@ Nothing is copied unless a vault copy turns out to be damaged.
 |---|---|---|---|
 | match | match | All good | Green **RE-VERIFIED** |
 | differs | match | Card degrading; vault copy good | Amber card-health alert; still safe to format |
-| match | differs | Vault copy damaged | Red. Good version copied from the card into a **new session**; bad copy recorded in `.offload/damaged.json`, never deleted |
+| match | differs | Vault copy damaged | Red. Good version copied from the card into a **new session**; bad copy recorded in `.offload/damaged.jsonl` (one line per finding), never deleted |
 | differs | differs | Both differ | Red; on the card's recon list |
 
 - New files on the card are not part of re-verify: "New files on card: run backup".
@@ -537,6 +537,16 @@ systemd; the Pi's power button, idle shutdown, the overnight check finishing and
 - **Headless signal:** the green LED shows a distinct shutdown pattern, then goes
   dark. **Screen dark and LED off = safe to unplug.** `POWER_OFF_ON_HALT=1` then
   cuts the board's power.
+- **LED patterns** (green ACT LED, set by the core):
+
+| Pattern | Means |
+|---|---|
+| Slow blink (0.5 s on / 0.5 s off) | Backup or re-verify running |
+| Short blip every 2 s | Card done: remove it (vault still finishing) |
+| Solid | Last result verified: safe to format |
+| Fast blink (0.1 s) | Failed: do not format |
+| Double flash, then off | Shutting down; off = safe to unplug |
+
 - **Limit:** a cable pulled during a write can never be zero-risk on exFAT (no
   journal). Per-file fsync, atomic renames, append-only lists and the next run's
   checks mean nothing is lost, but the run must be redone.
@@ -659,13 +669,19 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
 ### Network and security
 - SSH key-only; password login off.
 - Firewall: all inbound blocked except SSH (the P1 web page adds its port later).
-- **Screen mirror** opens its own port only while it is on (see §12).
+- **Screen mirror** opens its own port only while it is on (see §12):
+  `sudo ogbpi-maint mirror on [port]` (default 8090) writes `/run/ogbpi/mirror.json`
+  with a 6-digit one-time code, adds the port to the firewall set `mirror_ports` and
+  prints the link. The code works once (it becomes a cookie); `mirror off` or a
+  reboot closes it. Never while flight mode is on.
+- **Config page**: localhost:8080 only, reached through an SSH tunnel; the SSH key is
+  the login. It sends the edited file to the core (`config-apply`), which checks it.
 - **Bluetooth off** (service disabled). Turned on only if a later feature needs it.
 - Network priorities (P1): Opal > phone hotspot > home Wi-Fi > fallback hotspot
   "FieldBackup" after ~30 s.
 
 ### Users
-- User `ogbpi` (1000), in `video` and `input` only (screen and touch).
+- System user `ogbpi` (no fixed uid), in `video` and `input` only (screen and touch).
 
 ### Time and time zone
 - **Time:** the system runs on **UTC**. RTC (CR2032) through power-offs; network

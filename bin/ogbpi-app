@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""ogbpi-app: manage screen apps over SSH (root).
+
+    ogbpi-app list
+    ogbpi-app install <folder>      checks app.toml, kit version and the fo-ctl commands it needs
+    ogbpi-app disable|enable <name>
+    ogbpi-app remove <name> [--purge]   (--purge also removes its data folder)
+
+Restart the screen afterwards: sudo systemctl restart fo-screen
+On a read-only OS (field mode) run `ogbpi-maint on` and reboot first.
+"""
+
+import json
+import os
+import shutil
+import sys
+import tomllib
+
+APPS = "/opt/ogbpi/screen/ogbpi_screen/apps"
+DATA = "/var/lib/ogbpi/screen"
+DISABLED = os.path.join(DATA, "apps-disabled.json")
+KIT_VERSION = 1
+# fo-ctl commands an app may ask for (docs/DECISIONS.md §9).
+KNOWN = {"status", "answer", "set-owner", "shutdown", "flight", "activity", "reverify", "dismiss",
+         "config-schema", "config-apply"}
+BUILT_IN = {"photos", "history", "alerts", "system", "settings"}
+
+
+def disabled():
+    try:
+        return set(json.load(open(DISABLED)))
+    except (OSError, ValueError):
+        return set()
+
+
+def save_disabled(s):
+    os.makedirs(DATA, exist_ok=True)
+    with open(DISABLED + ".tmp", "w") as f:
+        json.dump(sorted(s), f)
+    os.replace(DISABLED + ".tmp", DISABLED)
+
+
+def manifest(folder):
+    with open(os.path.join(folder, "app.toml"), "rb") as f:
+        return tomllib.load(f)
+
+
+def main(a):
+    if not a or a[0] not in ("list", "install", "disable", "enable", "remove"):
+        print(__doc__)
+        return 2
+    cmd = a[0]
+    if cmd == "list":
+        off = disabled()
+        for n in sorted(os.listdir(APPS)):
+            try:
+                m = manifest(os.path.join(APPS, n))
+                print(f"{n:12} {m.get('version', '?'):6} {'disabled' if n in off else 'enabled'}"
+                      f"{'  (built in)' if n in BUILT_IN else ''}")
+            except (OSError, ValueError) as e:
+                print(f"{n:12} broken: {e}")
+        return 0
+    if os.geteuid() != 0:
+        print("run with sudo", file=sys.stderr)
+        return 2
+    if cmd == "install":
+        src = a[1]
+        m = manifest(src)
+        name = m.get("name") or os.path.basename(os.path.abspath(src))
+        if m.get("kit", KIT_VERSION) > KIT_VERSION:
+            print(f"refused: needs kit {m.get('kit')}, this shell has {KIT_VERSION}")
+            return 1
+        missing = set(m.get("commands", [])) - KNOWN
+        if missing:
+            print(f"refused: needs fo-ctl commands this rig doesn't have: {', '.join(sorted(missing))}")
+            return 1
+        if not os.path.isfile(os.path.join(src, "app.py")):
+            print("refused: no app.py")
+            return 1
+        dst = os.path.join(APPS, name)
+        if os.path.exists(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst)
+        print(f"installed {name} {m.get('version', '?')}: sudo systemctl restart fo-screen")
+        return 0
+    name = a[1]
+    if cmd in ("disable", "enable"):
+        s = disabled()
+        (s.add if cmd == "disable" else s.discard)(name)
+        save_disabled(s)
+        print(f"{name} {cmd}d: sudo systemctl restart fo-screen")
+        return 0
+    if cmd == "remove":
+        if name in BUILT_IN:
+            print("built-in apps can be disabled, not removed")
+            return 1
+        shutil.rmtree(os.path.join(APPS, name), ignore_errors=True)
+        if "--purge" in a:
+            shutil.rmtree(os.path.join(DATA, "apps", name), ignore_errors=True)
+        print(f"removed {name}")
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,9 @@
+[Unit]
+Description=OGBpi config page
+Requires=fo-config-web.socket
+
+[Service]
+User=ogbpi
+Group=ogbpi
+Environment=PYTHONPATH=/opt/ogbpi/screen
+ExecStart=/usr/bin/python3 -m ogbpi_screen.configpage

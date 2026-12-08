@@ -1,0 +1,17 @@
+# The screen shell (L3, Python): user ogbpi, no write access to the vault.
+[Unit]
+Description=OGBpi screen
+After=fo-core.service
+
+[Service]
+User=ogbpi
+Group=ogbpi
+SupplementaryGroups=video input
+Environment=PYTHONPATH=/opt/ogbpi/screen PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/ogbpi/screen
+ExecStart=/usr/bin/python3 -m ogbpi_screen.main
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
