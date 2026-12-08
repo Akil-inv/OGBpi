@@ -119,7 +119,7 @@ The split is by role:
 | Area | Decision |
 |---|---|
 | Code layout | One Cargo workspace: shared core crate (status schema, config, journals, upload-rule types) + programs `fo-engine`, `fo-ctl`, `fo-health`. Python package for screen, checks, geotag |
-| Source of truth | Plain, append-only files on the vault: per-card ledger (`verified.txt`, `recon.json`) and per-batch `.xxh128` manifests and `owner.json`, plus check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
+| Source of truth | Plain, append-only files on the vault: per-card ledger (`verified.txt`, `recon.json`) and per-session `.xxh128` manifests and `owner.json`, plus check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
 | Fast lookups | SQLite index on the boot card data partition. Always rebuildable from the vault files |
 | How parts talk | `status.json` (versioned schema), heartbeat files, journals. Requests only through `fo-ctl`. No network sockets on the rig |
 | Config | One TOML setup file (`ogbpi.toml`): users and settings, read-only to the core and L3. Shot-check thresholds live in config, so tuning doesn't need code changes |
@@ -370,17 +370,25 @@ and which vaults hold its folder.
   wrong owner is a new record, never a file move.
 - How photos get their owner: chosen on screen at each insert (below).
 
-### Batches and photo owner
-- **Every insert with new files creates a new batch folder** on the vault holding
+### Sessions and photo owner
+- **Every insert with new files creates a session folder** on the vault holding
   only those new files, with the card's folder structure kept. No new files → no
   folder, just green.
-- **Owner is per batch folder:** on insert the screen shows the batch's photos
-  (from the verified vault copies, never from the card) with the profile buttons;
-  one tap sets the owner. Recorded append-only in the batch's `.offload/owner.json`.
-  The backup never waits; an unanswered batch is "Unassigned" with a reminder.
-- Mixed photos within one batch are sorted on the NAS, not on the rig.
-- What counts as "new" is decided per card from the card ledger
-  (`.ogbpi/cards/<card ID>/verified.txt`), so earlier batches are never copied again.
+- **The session folder is the user's unit: it is what moves to the NAS.** It is
+  self-contained: photos, `.xxh128` manifest, owner, and (later) the tags, marks
+  and location sidecars for those photos. Nothing a session needs lives outside it.
+- **`.ogbpi/` is the core's internal index** (vault identity, per-card ledgers,
+  recon lists). How the core organises it is the core's business. It stays on the
+  vault and is never moved.
+- **Owner is per session:** on insert the screen shows the session's photos (from
+  the verified vault copies, never from the card) with the profile buttons; one tap
+  sets the owner, recorded append-only in the session's `.offload/owner.json`.
+  The backup never waits; an unanswered session is "Unassigned" with a reminder.
+- Mixed photos within one session are sorted on the NAS, not on the rig.
+- **A session moved off the vault while its card is still unformatted:** if that
+  card is inserted again, the photos whose vault copies are gone are copied again
+  into a new session. The rig can't see the NAS, so it never assumes they are safe
+  there. Duplicates are resolved on the NAS.
 
 ### Backup run
 **Before writing anything**
@@ -415,8 +423,8 @@ and which vaults hold its folder.
 ### Backup run policies
 | Situation | Policy |
 |---|---|
-| **Same file name, different content** (card file differs from its verified copy) | Copied into the new batch folder, so it can't clash. **Amber alert**, since it is unusual |
-| **Some files fail** | **Finish all the other files**, then red with the failed names. Failed files go on the card's **recon list** (`.ogbpi/cards/<card ID>/recon.json`, also shown on screen and in `health.html`). The next time that card is inserted, recon files are retried first and land in that insert's batch folder. The card stays "DO NOT FORMAT" until its recon list is empty |
+| **Same file name, different content** (card file differs from its verified copy) | Copied into the new session folder, so it can't clash. **Amber alert**, since it is unusual |
+| **Some files fail** | **Finish all the other files**, then red with the failed names. Failed files go on the card's **recon list** (`.ogbpi/cards/<card ID>/recon.json`, also shown on screen and in `health.html`). The next time that card is inserted, recon files are retried first and land in that insert's session folder. The card stays "DO NOT FORMAT" until its recon list is empty |
 | **Vault space** | `VAULT_RESERVE_GB` (default 10 GB, a setting) is never written into, so the vault is never filled to the brim. The vault-space indicator is always on screen: **red** when the card has more to write than the vault can take above the reserve; amber when the space forecast says it will soon. The core also checks during the run and stops red if free space falls to the reserve |
 
 **Interruptions**
@@ -431,8 +439,8 @@ and which vaults hold its folder.
 ```
 VAULT/
   .ogbpi/vault.json
-  .ogbpi/cards/<card ID>/verified.txt, recon.json    per card: what is already safe
-  DUMPS/<YYYY-MM-DD_HHMM>_<label>_<short card ID>/   one folder per insert (batch)
+  .ogbpi/...                                          core's internal index (identity, card ledgers, recon): stays on the vault
+  DUMPS/<YYYY-MM-DD_HHMM>_<label>_<short card ID>/   one folder per insert (session): moves to the NAS
     DCIM/...                                         only the new files, card structure kept
     .offload/manifest.xxh128, owner.json
   _logs/history.tsv, runs/<run log>, health.html, health.log
