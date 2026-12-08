@@ -212,17 +212,87 @@ never waits on `fo-health`.
 4. The vault is never cleaned.
 5. Sizes and the last housekeeping run are shown in `health.html`.
 
-## 7. Lifecycle: vault, boot card and NAS
+## 7. Vault attach and identity (core, L1, Rust)
+
+How the core decides whether a plugged-in disk is the vault or a camera card,
+and how it keeps the vault's identity and state intact. Guided by the user the
+first time; automatic after that.
+
+### Classification when a disk appears
+```
+Disk appears
+│
+├─ Has a vault marker (.ogbpi/vault.json) with matching filesystem UUID?
+│   └─ yes → it's a known vault → adopt automatically (no prompt)
+│            (a marker whose UUID doesn't match = a copy/restore → treated as unknown, below)
+│
+├─ A vault is already active?
+│   └─ yes → everything else is a camera card
+│            (except a disk with any vault marker: "Second vault ignored", never backed up)
+│
+├─ Size ≤ VAULT_MIN_SIZE (default 512 GB)?
+│   └─ yes → camera card. Never offered as a vault
+│
+└─ Size > VAULT_MIN_SIZE, no vault active → ASK on screen: "Use this disk as the VAULT?"
+    ├─ looks like a camera card (DCIM folder, camera files) → refuse: "This looks like a camera card"
+    ├─ empty → enroll after one tap
+    └─ has files → enroll only after double-tap confirm
+```
+
+- `VAULT_MIN_SIZE` is a setting. Lower it for testing with a small USB drive;
+  raise it if a camera card bigger than 512 GB is ever bought.
+- **Enrolling** writes the marker atomically (temp file, fsync, rename): vault ID,
+  enrollment date, filesystem UUID. The **vault holds its own identity**; the boot
+  card only mirrors it, so a reflashed boot card loses nothing.
+- **Identity = marker ID + filesystem UUID.** A reformatted vault always gets a new
+  UUID, so it is always a new vault.
+- **No screen:** a known vault is adopted automatically and backups run. Enrolling
+  a new vault needs the screen (done at home).
+
+### Vault removed and re-attached
+- Vault removed: the vault slot is empty. Any backup in progress goes red.
+- **The same vault coming back** (loose cable, UAS drop-out) is re-adopted silently.
+  An interrupted backup retries.
+- Any other disk is classified again from the top.
+
+### Known vault: what the core checks on every attach
+- **Quick check (seconds):** marker + UUID, then the file list (path, size,
+  modification time) against the boot card index.
+- **Full hash check:** only on RE-VERIFY, or when the quick check finds a verified
+  file whose size or time changed.
+
+| Change found | Core's response |
+|---|---|
+| Files removed (moved to the NAS) | Drop their records and thumbnails. No alarm |
+| Files added that the rig never verified | Marked "not verified by rig". Never counted as backups |
+| A verified file whose size or time changed | **Integrity alert.** No longer "verified" until re-verified |
+
+### Registry and thumbnails
+- The **registry** (vault identity, a few KB per vault) on the boot card is never purged.
+- **Thumbnails** are purged oldest-first, file by file, by housekeeping.
+- On attach, only missing thumbnails are rebuilt. A vault returning after 3 months
+  keeps its identity and history whether housekeeping removed none, some or all
+  of its thumbnails.
+- A known vault with no boot card record (reflashed boot card) is re-registered
+  from its marker, then thumbnails are built.
+- The core owns identity, registry, integrity and thumbnail validity. Drawing the
+  thumbnail images is a job the core schedules and checks; it is paused during a
+  camera-card backup.
+
+### Faults
+- **Damaged vault** (exFAT dirty, read errors): no automatic repair (a repair can
+  delete file entries). Red "Vault needs repair on a computer"; mounted read-only
+  so review still works.
+- **Unplugged during setup or rebuild:** the marker write is atomic; thumbnail
+  builds resume where they stopped.
+
+## 8. Lifecycle: vault, boot card and NAS
 
 The vault is not a permanent library. It is a working buffer that lets camera
 cards be rotated in the field and lets the Pi be used for review. Photos end up
 on the NAS; the vault is then reformatted and reused.
 
-1. **Vault identity is a marker file, not the filesystem UUID.** Enrolling a vault
-   writes `.ogbpi/vault.json` (vault ID, enrollment date). A vault without a
-   marker (new or reformatted) makes the screen ask "New SSD detected. Use as
-   VAULT?". Confirmed by double-tap, then `fo-ctl enroll`. **Never automatic**, so
-   the rig can't start filling a random USB drive. Several vaults can rotate.
+1. **Vault identity and attach:** see §7.
 2. **The boot card is a cache of the current vault, nothing more.** Every record
    (check results, index, thumbnails, marks waiting to publish) is tagged with
    the vault ID. It is valid only while that vault is mounted **and** the file
@@ -246,9 +316,9 @@ on the NAS; the vault is then reformatted and reused.
    full to a new vault. This is correct: the new vault doesn't hold it.
 9. **Formatting the vault at home is the point where the rig's protection ends.**
    The `.xxh128` manifests travel with the photos so the NAS copy can be proven
-   complete before the vault is formatted (see the home check in §8).
+   complete before the vault is formatted (see the home check in §9).
 
-## 8. Still open
+## 9. Still open
 See the handover's open questions (NAS, PhotoVault ingest and XMP, final tag
 list, sample NEFs, fenix variant, itinerary, screen overlay, GeIL bridge chip,
 ESP32 handover), plus:
