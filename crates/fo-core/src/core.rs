@@ -39,6 +39,10 @@ pub trait DiskOps: Send + Sync {
     fn unmount(&self, at: &Path) -> io::Result<()>;
     /// Unmount a disk that was pulled out (lazy).
     fn detach(&self, at: &Path);
+    /// Where the device is mounted now, if anywhere.
+    fn mounted_at(&self, _dev: &Path) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// The real thing.
@@ -60,6 +64,9 @@ impl DiskOps for RealDisks {
     }
     fn unmount(&self, at: &Path) -> io::Result<()> {
         disk::unmount(at)
+    }
+    fn mounted_at(&self, dev: &Path) -> Option<PathBuf> {
+        disk::mounted_at(dev)
     }
     fn detach(&self, at: &Path) {
         if let Ok(c) = std::ffi::CString::new(at.as_os_str().as_encoded_bytes()) {
@@ -129,10 +136,7 @@ pub enum Profile {
 
 fn profile_alert(p: Profile, idle_zero: bool) -> Option<(&'static str, String)> {
     match p {
-        Profile::Testbed => Some((
-            "amber",
-            format!("{PROFILE_ALERT}TEST BED: won't power off by itself"),
-        )),
+        Profile::Testbed => Some(("amber", format!("{PROFILE_ALERT}TEST BED: won't power off by itself"))),
         Profile::Field if idle_zero => Some((
             "amber",
             format!("{PROFILE_ALERT}idle_shutdown_min 0 is no longer used: 15 applies"),
@@ -266,6 +270,9 @@ struct VaultCheckView {
 pub struct Core {
     st: Mutex<State>,
     idle: Condvar,
+    /// Held while a finished run's log is written to the vault (outside the state
+    /// lock); shutdown and `wait_idle` take it so they never race those writes.
+    vault_io: Mutex<()>,
     ops: Arc<dyn DiskOps>,
     paths: Paths,
     cfg: Mutex<Config>,
@@ -316,6 +323,7 @@ impl Core {
         let core = Arc::new(Core {
             st: Mutex::new(State::default()),
             idle: Condvar::new(),
+            vault_io: Mutex::new(()),
             ops,
             paths,
             cfg: Mutex::new(cfg),
@@ -371,6 +379,21 @@ impl Core {
             || st.vault.as_ref().map(|v| v.dev == devs) == Some(true)
         {
             return Ok(json!({"already": true}));
+        }
+        // Still mounted (e.g. left by a core that was killed): never lock it read-only
+        // under an open file system. Start-up releases our own leftovers first.
+        if let Some(at) = self.ops.mounted_at(dev) {
+            Self::alert(
+                &mut st,
+                "red",
+                format!(
+                    "Disk {} is already in use ({}): unplug and replug it",
+                    dev_name(&devs),
+                    at.display()
+                ),
+            );
+            self.publish(&mut st, true);
+            return Err(format!("already mounted at {}", at.display()));
         }
         let probe = match self.ops.probe(dev) {
             Ok(p) => p,
@@ -662,6 +685,7 @@ impl Core {
         while st.run.is_some() {
             st = self.idle.wait(st).unwrap();
         }
+        drop(self.vault_io.lock().unwrap()); // the last run's vault log is written
         for c in std::mem::take(&mut st.cards).into_values() {
             let _ = self.ops.unmount(&c.mount);
         }
@@ -823,7 +847,8 @@ impl Core {
         }
         log_line(&self.paths.data_dir, &json!({"run": last}));
         self.power_check(&mut st);
-        self.record_history(&mut st, &last, Some(&vault.root));
+        let h = self.record_history(&mut st, &last);
+        let vault_log = (vault.root.clone(), last.clone(), h);
         self.led.set(if last.verdict == Some(Verdict::Green) {
             Led::Green
         } else {
@@ -838,9 +863,13 @@ impl Core {
         if st.queue.is_empty() {
             self.run_ends();
         }
+        let io = self.vault_io.lock().unwrap();
         self.publish(&mut st, true);
         self.idle.notify_all();
         drop(st);
+        // Vault writes (fsync on a slow USB drive can take many seconds) outside the lock.
+        Self::vault_log(&vault_log.0, &vault_log.1, &vault_log.2);
+        drop(io);
         self.kick();
     }
 
@@ -850,6 +879,8 @@ impl Core {
         while st.run.is_some() || !st.queue.is_empty() {
             st = self.idle.wait(st).unwrap();
         }
+        drop(st);
+        drop(self.vault_io.lock().unwrap());
     }
 
     // ---- status -------------------------------------------------------------------------
@@ -1229,7 +1260,9 @@ impl Core {
     }
 
     /// One line per run: on the boot card (survives vault swaps, no file names) and on the vault.
-    fn record_history(&self, st: &mut State, last: &LastRun, vault: Option<&Path>) {
+    /// Add a run to the history (status and the boot card). Returns the entry; the
+    /// vault's own copy is written by `vault_log`, after the state lock is released.
+    fn record_history(&self, st: &mut State, last: &LastRun) -> Value {
         let o = last.outcome.as_ref();
         let rv = last.reverify.as_ref();
         let result = match (&last.verdict, rv) {
@@ -1252,7 +1285,14 @@ impl Core {
             "note": last.refused,
         });
         let _ = fsutil::append_line_durable(&self.paths.data_dir.join(HISTORY), &h.to_string());
-        if let Some(v) = vault {
+        st.history.push_front(h.clone());
+        st.history.truncate(200);
+        h
+    }
+
+    /// The run's line in `_logs/history.tsv` and its `_logs/runs/*.json` on the vault.
+    fn vault_log(v: &Path, last: &LastRun, h: &Value) {
+        {
             let logs = v.join("_logs");
             let tsv = logs.join("history.tsv");
             let new = !tsv.exists();
@@ -1289,8 +1329,6 @@ impl Core {
                 }
             }
         }
-        st.history.push_front(h);
-        st.history.truncate(200);
     }
 
     // ---- re-verify ----------------------------------------------------------------------
@@ -1408,7 +1446,8 @@ impl Core {
             }
         }
         log_line(&self.paths.data_dir, &json!({"reverify": last}));
-        self.record_history(&mut st, &last, Some(&vault.root));
+        let h = self.record_history(&mut st, &last);
+        let vault_log = (vault.root.clone(), last.clone(), h);
         self.led.set(match last.verdict {
             Some(Verdict::Green) => Led::Green,
             Some(Verdict::Red) => Led::Red,
@@ -1427,9 +1466,13 @@ impl Core {
         if st.queue.is_empty() {
             self.run_ends();
         }
+        let io = self.vault_io.lock().unwrap();
         self.publish(&mut st, true);
         self.idle.notify_all();
         drop(st);
+        // Vault writes (fsync on a slow USB drive can take many seconds) outside the lock.
+        Self::vault_log(&vault_log.0, &vault_log.1, &vault_log.2);
+        drop(io);
         self.kick();
     }
 

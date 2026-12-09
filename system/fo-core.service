@@ -9,7 +9,8 @@ Type=notify
 ExecStart=/usr/local/bin/fo-core
 Restart=always
 RestartSec=2
-WatchdogSec=30
+# 120 s: a slow USB drive can hold a write for tens of seconds; a real hang is still caught.
+WatchdogSec=120
 TimeoutStopSec=90
 
 [Install]

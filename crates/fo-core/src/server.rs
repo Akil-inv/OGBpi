@@ -152,7 +152,8 @@ pub fn allowed(c: Caller, cmd: &str) -> bool {
         "status" => true,
         "disk-added" | "disk-removed" => c == Caller::Root,
         "config-schema" => true,
-        "answer" | "set-owner" | "shutdown" | "flight" | "infield" | "activity" | "reverify" | "dismiss" | "config-apply" => {
+        "answer" | "set-owner" | "shutdown" | "flight" | "infield" | "activity" | "reverify" | "dismiss"
+        | "config-apply" => {
             matches!(c, Caller::Root | Caller::Screen)
         }
         // flight-restore (boot unit) and health-report (fo-health): root only.

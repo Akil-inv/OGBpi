@@ -68,6 +68,7 @@ fn main() {
         }
     };
     let mut paths = Paths::new(&data, &run);
+    let mount_base = paths.mount_base.clone();
     paths.config_file = config_file.clone();
     if let Some(r) = arg(&args, "--rfkill") {
         paths.rfkill_dir = r.into();
@@ -88,6 +89,11 @@ fn main() {
         std::process::exit(0);
     });
 
+    // A core that was killed (watchdog, crash) left its disks mounted: release them
+    // cleanly first, so they can be taken back (and a mounted vault is never locked).
+    for at in disk::release_stale(&mount_base) {
+        eprintln!("fo-core: released a mount left by the previous run: {}", at.display());
+    }
     // Disks already plugged in at start-up.
     for dev in disk::present_usb_disks() {
         if let Err(e) = core.disk_added(&dev) {

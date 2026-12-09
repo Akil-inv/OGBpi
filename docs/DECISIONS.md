@@ -691,7 +691,7 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
 | Service | Runs as | Notes |
 |---|---|---|
 | `fo-flight-restore` | root | Applies flight mode before networking starts |
-| `fo-core` | root | Always restarted; systemd watchdog; runs the clean shutdown sequence when stopped |
+| `fo-core` | root | Always restarted; systemd watchdog (120 s: a slow USB drive can hold a write for tens of seconds); runs the clean shutdown sequence when stopped. If it was killed instead, the next start first releases the mounts it left, then takes the disks back. A disk that is still mounted is never locked read-only. Vault log writes happen outside the core's state lock |
 | `fo-health` | root | Separate; systemd watchdog |
 | `fo-screen` | user `ogbpi-ui` | Restarted on failure |
 | `fo-checks` | user `ogbpi-ui` | Lowest CPU and disk priority; frozen by the core during dumps |

@@ -8,7 +8,7 @@
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -210,6 +210,65 @@ pub fn unmount(at: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Mounts from /proc/self/mountinfo: (device, mount point). Octal escapes undone.
+fn mounts() -> Vec<(PathBuf, PathBuf)> {
+    let unesc = |s: &str| {
+        let b = s.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 3 < b.len() {
+                if let Ok(n) = u8::from_str_radix(&s[i + 1..i + 4], 8) {
+                    out.push(n);
+                    i += 4;
+                    continue;
+                }
+            }
+            out.push(b[i]);
+            i += 1;
+        }
+        PathBuf::from(std::ffi::OsString::from_vec(out))
+    };
+    let text = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    text.lines()
+        .filter_map(|l| {
+            let (left, right) = l.split_once(" - ")?;
+            let at = left.split(' ').nth(4)?;
+            let src = right.split(' ').nth(1)?;
+            Some((unesc(src), unesc(at)))
+        })
+        .collect()
+}
+
+/// Where a device is mounted now, if anywhere.
+pub fn mounted_at(dev: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(dev).ok()?;
+    mounts()
+        .into_iter()
+        .find(|(src, _)| fs::canonicalize(src).ok().as_deref() == Some(real.as_path()))
+        .map(|(_, at)| at)
+}
+
+/// At start-up: unmount anything a previous core left under `base` (it was killed
+/// before its clean shutdown). Deepest first; a busy one is detached lazily.
+pub fn release_stale(base: &Path) -> Vec<PathBuf> {
+    let mut left: Vec<PathBuf> = mounts()
+        .into_iter()
+        .map(|(_, at)| at)
+        .filter(|at| at.starts_with(base) && at != base)
+        .collect();
+    left.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    left.dedup();
+    for at in &left {
+        if unmount(at).is_err() {
+            if let Ok(c) = CString::new(at.as_os_str().as_bytes()) {
+                unsafe { libc::umount2(c.as_ptr(), libc::MNT_DETACH) };
+            }
+        }
+    }
+    left
+}
+
 /// Space used on a mounted file system, in bytes.
 pub fn used_bytes(at: &Path) -> io::Result<u64> {
     let c = CString::new(at.as_os_str().as_bytes())?;
@@ -308,4 +367,45 @@ pub fn present_usb_disks() -> Vec<PathBuf> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod stale_tests {
+    use super::*;
+
+    /// Needs root and loop devices (skipped otherwise): a mount left under the base
+    /// is found by device and released.
+    #[test]
+    fn leftover_mount_is_found_and_released() {
+        let t = tempfile::tempdir().unwrap();
+        let img = t.path().join("d.img");
+        let ok = Command::new("truncate")
+            .args(["-s", "16M"])
+            .arg(&img)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+            && Command::new("mkfs.ext4")
+                .args(["-q", "-F"])
+                .arg(&img)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+        let dev = Command::new("losetup")
+            .args(["-f", "--show"])
+            .arg(&img)
+            .output()
+            .ok()
+            .filter(|o| o.status.success());
+        let (true, Some(dev)) = (ok, dev) else { return };
+        let dev = PathBuf::from(String::from_utf8_lossy(&dev.stdout).trim());
+        let base = t.path().join("mnt");
+        let at = base.join("vault");
+        if mount(&dev, &at, "ext4", MountMode::ReadWrite).is_ok() {
+            assert_eq!(mounted_at(&dev).as_deref(), Some(at.as_path()));
+            assert_eq!(release_stale(&base), vec![at.clone()]);
+            assert_eq!(mounted_at(&dev), None);
+        }
+        let _ = Command::new("losetup").arg("-d").arg(&dev).status();
+    }
 }
