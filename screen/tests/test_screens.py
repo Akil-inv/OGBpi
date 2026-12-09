@@ -235,3 +235,17 @@ def test_mirror_needs_the_one_time_code():
     finally:
         m.stop()
     _ = time
+
+
+def test_flight_on_refused_from_the_mirror(tmp_path):
+    # Flight ON cuts Wi-Fi: from the mirror it would lock the owner out.
+    gate = FakeGate({"ok": True, "result": {}})
+    sh = make_shell(tmp_path, gate)
+    sh.update(fixtures.scenarios()["S01-home"])
+    sh.render()
+    chip = next(t for t in sh.canvas.taps if t[4] == ("arm", "flight"))
+    fx = (chip[0] + chip[2]) / 2
+    sh.tap(fx, 15, remote=True)
+    sh.render()
+    sh.tap(fx, 15, remote=True)
+    assert not any(c[0] == "flight" for c in gate.calls)

@@ -61,7 +61,7 @@ def shell(ctx, bg="bg"):
     if ctx.armed == "flight":
         on = bool((st.get("flight") or {}).get("on"))
         c.rect(150, 6, 330, 30, "amber", r=11)
-        c.text(240, 11, f"Tap ✈ again: flight {'OFF' if on else 'ON'}", 11.5, "Bold", fill="dark", anchor="ma")
+        c.text(240, 11, f"Tap again: flight {'OFF' if on else 'ON'}", 11.5, "Bold", fill="dark", anchor="ma")
     return c
 
 

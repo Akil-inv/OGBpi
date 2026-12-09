@@ -402,8 +402,9 @@ class Shell:
 
     # ---- taps ---------------------------------------------------------------------------
 
-    def tap(self, x, y):
-        """A touch (or mirror tap) at screen point x, y. Returns True if something changed."""
+    def tap(self, x, y, remote=False):
+        """A touch (or mirror tap, `remote`) at screen point x, y. Returns True if something changed."""
+        self.remote_tap = remote
         if self.canvas is None:
             return False
         action = self.canvas.hit(x, y)
@@ -466,6 +467,12 @@ class Shell:
         st = self.status or {}
         if key == "flight":
             on = bool((st.get("flight") or {}).get("on"))
+            if not on and getattr(self, "remote_tap", False):
+                # Flight ON turns Wi-Fi off: it would cut this mirror and SSH, and
+                # only the rig's own screen or Ethernet could turn it back off.
+                self.local_alert("Turn flight mode on from the rig's own screen: "
+                                 "it would cut the mirror and Wi-Fi", "amber")
+                return True
             self.result(self.gate.call("flight", mode="off" if on else "on"))
         elif key == "power":
             r = self.gate.call("shutdown", force=True)

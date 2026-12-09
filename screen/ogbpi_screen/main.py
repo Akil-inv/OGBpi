@@ -156,17 +156,17 @@ def main(argv=None):
                 light.wake()
             dirty = True
         # Taps: touch and mirror.
-        taps = tch.read() if tch else []
+        taps = [(x, y, False) for x, y in (tch.read() if tch else [])]
         if mirror:
             while not mirror.taps.empty():
-                taps.append(mirror.taps.get_nowait())
-        for x, y in taps:
+                taps.append((*mirror.taps.get_nowait(), True))
+        for x, y, remote in taps:
             if light.dimmed:
                 light.wake()   # the first touch only wakes the screen
                 dirty = True
                 continue
             light.wake()
-            if shell.tap(x, y):
+            if shell.tap(x, y, remote):
                 dirty = True
             if now - last_activity > 30:
                 gate.call("activity")
