@@ -595,7 +595,11 @@ fo-health restarts it if its heartbeat stops (3 times in 10 minutes, then the Ru
 fallback screen shows the backup result).
 
 Every power-off the core decides is written with its reason to
-`/var/lib/ogbpi/core.log`, which survives reboots (the journal is in RAM).
+`/var/lib/ogbpi/core.log`, which survives reboots (the journal is in RAM). Every
+5 minutes the core also writes a sign of life (`alive.json`); at the next start it
+logs `previous_boot` with how long that boot ran and whether it ended cleanly or
+lost power (battery runtime, after the fact):
+`grep previous_boot /var/lib/ogbpi/core.log | tail -3`.
 `idle_shutdown_min = 0` from older setup files is read as 15 (with an alert).
 
 ### Vault layout

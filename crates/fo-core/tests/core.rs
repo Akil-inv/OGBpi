@@ -627,3 +627,20 @@ fn test_bed_needs_the_mirror_and_in_field_off() {
     t.core.infield(false).unwrap();
     assert_eq!(name(&t), "field");
 }
+
+#[test]
+fn previous_boot_run_time_is_logged_once() {
+    let t = T::new();
+    let data = t.tmp.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+    // An earlier boot that started at 1000 and was last alive 3 h later, then lost power.
+    fs::write(data.join("alive.json"), r#"{"boot":1000,"at":11800,"clean":false}"#).unwrap();
+    t.core.alive_start();
+    let log = fs::read_to_string(data.join("core.log")).unwrap();
+    assert!(log.contains(r#""ran_min":180"#), "{log}");
+    assert!(log.contains("power lost"));
+    // A core restart in the same boot logs nothing more.
+    t.core.alive_start();
+    let log2 = fs::read_to_string(data.join("core.log")).unwrap();
+    assert_eq!(log2.matches("previous_boot").count(), 1);
+}

@@ -701,6 +701,7 @@ impl Core {
         }
         self.publish(&mut st, true);
         self.led.set(Led::Shutdown);
+        self.alive_tick(true);
         Ok(json!({"ok": true, "vault_closed": vault_ok}))
     }
 
@@ -1718,6 +1719,49 @@ fn load_history(data_dir: &Path) -> VecDeque<Value> {
 }
 
 /// Append to the core's log on the boot card data partition.
+/// When this boot started (seconds since 1970), from /proc/stat.
+fn boot_time() -> u64 {
+    fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok()))
+        .unwrap_or(0)
+}
+
+/// Sign of life on the boot card, every 5 minutes: `{"boot", "at", "clean"}`.
+const ALIVE: &str = "alive.json";
+
+impl Core {
+    /// At start: if the last sign of life is from an earlier boot, log how long that
+    /// boot ran and how it ended (`previous_boot` in core.log). Then mark this boot.
+    pub fn alive_start(&self) {
+        let boot = boot_time();
+        let prev: Option<Value> = fs::read(self.paths.data_dir.join(ALIVE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(p) = prev {
+            let (pb, at) = (p["boot"].as_u64().unwrap_or(0), p["at"].as_u64().unwrap_or(0));
+            if pb != 0 && pb != boot {
+                let clean = p["clean"].as_bool().unwrap_or(false);
+                log_line(
+                    &self.paths.data_dir,
+                    &json!({"previous_boot": {
+                        "started": pb, "last_alive": at,
+                        "ran_min": at.saturating_sub(pb) / 60,
+                        "ended": if clean { "clean shutdown" } else { "power lost (within 5 min of last_alive)" },
+                    }}),
+                );
+            }
+        }
+        self.alive_tick(false);
+    }
+
+    /// Write the sign of life (`clean` at the end of the shutdown sequence).
+    pub fn alive_tick(&self, clean: bool) {
+        let v = json!({"boot": boot_time(), "at": now(), "clean": clean});
+        let _ = fsutil::atomic_write(&self.paths.data_dir.join(ALIVE), v.to_string().as_bytes());
+    }
+}
+
 fn log_line(data_dir: &Path, v: &Value) {
     let line = json!({"at": now(), "event": v}).to_string();
     let _ = fsutil::append_line_durable(&data_dir.join("core.log"), &line);

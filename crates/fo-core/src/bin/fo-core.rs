@@ -74,6 +74,7 @@ fn main() {
         paths.rfkill_dir = r.into();
     }
     let core = Core::new(Arc::new(RealDisks), paths, cfg);
+    core.alive_start();
     core.flight_restore();
 
     let c2 = core.clone();
@@ -123,6 +124,9 @@ fn main() {
             c4.refresh_system();
             if n.is_multiple_of(12) {
                 c4.vault_check_tick();
+            }
+            if n > 0 && n.is_multiple_of(60) {
+                c4.alive_tick(false); // every 5 min: how long a battery lasted, after the fact
             }
             n += 1;
             std::thread::sleep(Duration::from_secs(5));
