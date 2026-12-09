@@ -251,8 +251,9 @@ class Shell:
                     self.app_failed(slot, e)
         return lines
 
-    def local_alert(self, text, level="amber"):
-        self.local_alerts.append({"level": level, "text": text, "at": int(time.time()), "local": True})
+    def local_alert(self, text, level="amber", detail=""):
+        self.local_alerts.append({"level": level, "text": text, "detail": detail, "at": int(time.time()),
+                                  "local": True})
         del self.local_alerts[:-20]
 
     # ---- apps ------------------------------------------------------------------------
@@ -470,8 +471,8 @@ class Shell:
             if not on and getattr(self, "remote_tap", False):
                 # Flight ON turns Wi-Fi off: it would cut this mirror and SSH, and
                 # only the rig's own screen or Ethernet could turn it back off.
-                self.local_alert("Turn flight mode on from the rig's own screen: "
-                                 "it would cut the mirror and Wi-Fi", "amber")
+                self.local_alert("Flight ON only from the rig's screen", "amber",
+                                 "From the mirror it would cut Wi-Fi")
                 return True
             self.result(self.gate.call("flight", mode="off" if on else "on"))
         elif key == "power":
