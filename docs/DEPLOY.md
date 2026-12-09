@@ -56,10 +56,8 @@ was not readable", click **Ignore**. Everything on the card will be erased.
 
 ### Step 5: Imager: device, OS, storage
 1. **Device:** Raspberry Pi 5 → Next.
-2. **OS:** Raspberry Pi OS (other) → **Raspberry Pi OS Lite (64-bit)**, the
-   **Bookworm** release. If the Lite entry at the top says Trixie, open
-   **Raspberry Pi OS (Legacy)** / the Bookworm entry. Lite = no desktop, which is
-   what the rig uses → Next.
+2. **OS:** Raspberry Pi OS (other) → **Raspberry Pi OS Lite (64-bit)** (Trixie,
+   the current release). Lite = no desktop, which is what the rig uses → Next.
 3. **Storage:** pick the microSD. **Check the size** (about 31 GB for a 32 GB
    card) so you never pick the Mac's backup disk → Next.
 

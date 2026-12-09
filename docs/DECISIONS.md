@@ -621,7 +621,7 @@ The only way the Python layer can ask the core to act.
 Items marked **(device)** can only be confirmed on the owner's Pi.
 
 ### OS and boot card
-- **Raspberry Pi OS Bookworm 64-bit Lite**, no desktop. The screen app draws
+- **Raspberry Pi OS 64-bit Lite, Trixie (Debian 13)**, no desktop (changed from Bookworm on 9 Dec 2026: Trixie is the current release with full security support; the code runs on Python 3.13 as tested). The screen app draws
   straight to the display. Deployment and fixes over SSH.
 - Partitions on the 64 GB boot card:
 
@@ -633,7 +633,7 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
 
 - The installer stops Pi OS from growing root over the whole card and creates the
   data partition. One prep step on the Mac before first boot. **(device)**: exact
-  Bookworm first-boot behaviour.
+  Trixie first-boot behaviour.
 - **Maintenance mode** for updates: SSH-only script `ogbpi-maint on|off` (turns the
   read-only OS off/on; reboot each way).
 
