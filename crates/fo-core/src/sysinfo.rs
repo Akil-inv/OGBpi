@@ -20,6 +20,9 @@ pub struct System {
     pub governor: Option<String>,
     pub mem_used_mb: Option<u64>,
     pub data_used_pct: Option<u8>,
+    /// The clock can't be trusted: the battery-backed clock lost its time (no RTC
+    /// battery, or it is flat) and network time has not set it. None: no RTC here.
+    pub clock_lost: Option<bool>,
 }
 
 pub fn read_system(data_dir: &Path) -> System {
@@ -54,6 +57,7 @@ pub fn read_system(data_dir: &Path) -> System {
         governor,
         mem_used_mb,
         data_used_pct,
+        clock_lost: clock_lost(Path::new("/sys/class/rtc/rtc0")),
     }
 }
 
@@ -68,6 +72,28 @@ fn statvfs_used_pct(p: &Path) -> Option<u8> {
 }
 
 /// `vcgencmd get_throttled` → `throttled=0x50000`.
+/// 2026-01-01: an RTC reading before this means it lost its time.
+const RTC_VALID_FROM: u64 = 1_767_225_600;
+
+/// See `System::clock_lost`. The RTC keeps time through power-offs only while the
+/// Pi is plugged in or has its battery; network time also rewrites it when synced.
+pub fn clock_lost(rtc: &Path) -> Option<bool> {
+    if !rtc.exists() {
+        return None;
+    }
+    let rtc_ok = fs::read_to_string(rtc.join("since_epoch"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .is_some_and(|t| t >= RTC_VALID_FROM);
+    Some(!rtc_ok && !network_time_synced())
+}
+
+fn network_time_synced() -> bool {
+    let mut tx: libc::timex = unsafe { std::mem::zeroed() };
+    let r = unsafe { libc::adjtimex(&mut tx) };
+    r >= 0 && r != libc::TIME_ERROR && (tx.status & libc::STA_UNSYNC) == 0
+}
+
 pub fn get_throttled() -> Option<u32> {
     let o = std::process::Command::new("vcgencmd")
         .arg("get_throttled")
@@ -176,5 +202,21 @@ impl LedPath {
                 w("brightness", "0");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clock_lost_reads_the_rtc() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(clock_lost(&t.path().join("none")), None);
+        fs::write(t.path().join("since_epoch"), "1796859276\n").unwrap();
+        assert_eq!(clock_lost(t.path()), Some(false));
+        // A reset RTC (1970) only counts while network time hasn't set the clock.
+        fs::write(t.path().join("since_epoch"), "12\n").unwrap();
+        assert_eq!(clock_lost(t.path()), Some(!network_time_synced()));
     }
 }

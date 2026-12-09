@@ -122,6 +122,9 @@ impl Paths {
     }
 }
 
+/// The alert shown while the clock can't be trusted (docs/DECISIONS.md, Time).
+const CLOCK_ALERT: &str = "Clock not set";
+
 /// Alerts about the power profile all start with this (kept in step with the switch).
 const PROFILE_ALERT: &str = "Profile: ";
 
@@ -1505,6 +1508,18 @@ impl Core {
                 "amber",
                 "Rig is hot (75 °C): it slows down to cool. Shade it or let air reach the fan",
             );
+        }
+        // Clock: shown while it can't be trusted, gone as soon as network time sets it.
+        let lost = self.paths.hw && sys.clock_lost == Some(true);
+        let shown = st.alerts.iter().any(|a| a.text.starts_with(CLOCK_ALERT));
+        if lost && !shown {
+            Self::alert(
+                &mut st,
+                "amber",
+                format!("{CLOCK_ALERT}: the RTC battery is missing or flat. Times are wrong until Wi-Fi sets them"),
+            );
+        } else if !lost && shown {
+            st.alerts.retain(|a| !a.text.starts_with(CLOCK_ALERT));
         }
         st.system = sys;
         self.publish(&mut st, false);

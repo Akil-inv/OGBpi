@@ -743,8 +743,14 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
 - **The zone never affects backup logic.** The core works in UTC; the zone only
   changes what is shown and how new session folders are named. Existing folders
   are never renamed.
-- **Clock clearly wrong** (RTC battery dead, offline): amber "Clock not set";
-  folder names fall back to the photos' own times.
+- **Clock clearly wrong** (RTC battery missing or flat, the Pi was unplugged, and
+  no network time yet): amber "Clock not set", shown while the RTC reads before
+  2026 and network time has not synced; it clears by itself once Wi-Fi sets the
+  clock. (Not built yet: folder names falling back to the photos' own times.)
+- **RTC battery:** a CR2032 in a holder with the 2-pin JST-SH plug (charging off,
+  as the installer checks). The official ML-2020 is rechargeable and would need
+  `dtparam=rtc_bbat_vchg=3000000` instead. Either lasts years: the clock draws
+  from it only while the Pi is unplugged.
 
 ### Later (P2)
 - **PhotoVault on a TV:** a full-screen browser on HDMI (no desktop needed) over
