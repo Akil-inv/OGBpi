@@ -132,10 +132,10 @@ pub fn mount(dev: &Path, at: &Path, fs_type: &str, mode: MountMode) -> io::Resul
     if mode == MountMode::ReadOnly {
         flags |= libc::MS_RDONLY;
     }
-    // FAT/exFAT have no owners: root owns, the screen's group (`ogbpi`) may read.
+    // FAT/exFAT have no owners: root owns, the screen's group (`ogbpi-ui`) may read.
     let data = match fs_type {
         "exfat" | "vfat" => {
-            let gid = group_id("ogbpi").unwrap_or(0);
+            let gid = group_id("ogbpi-ui").unwrap_or(0);
             let extra = if fs_type == "vfat" { ",utf8" } else { "" };
             Some(CString::new(format!("uid=0,gid={gid},fmask=0027,dmask=0027{extra}"))?)
         }

@@ -27,7 +27,7 @@ mirror_on() {
   code=$(python3 -c 'import secrets; print(f"{secrets.randbelow(10**6):06d}")')
   umask 027
   printf '{"code": "%s", "port": %d}\n' "$code" "$port" > "$MIRROR.tmp"
-  chgrp ogbpi "$MIRROR.tmp"
+  chgrp ogbpi-ui "$MIRROR.tmp"
   mv "$MIRROR.tmp" "$MIRROR"
   nft add element inet ogbpi mirror_ports "{ $port }" 2>/dev/null || true
   echo "Mirror on (until reboot, or 'ogbpi-maint mirror off'). Open once, on the tablet:"

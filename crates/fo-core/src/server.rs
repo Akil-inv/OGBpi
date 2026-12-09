@@ -23,7 +23,7 @@ pub const PROTOCOL: u32 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
     Root,
-    /// The screen and other L3 programs (user `ogbpi`).
+    /// The screen and other L3 programs (user `ogbpi-ui`).
     Screen,
     Other,
 }

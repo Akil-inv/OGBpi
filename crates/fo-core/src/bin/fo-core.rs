@@ -41,7 +41,7 @@ fn main() {
 
     let config_file =
         PathBuf::from(arg(&args, "--config").unwrap_or_else(|| data.join("ogbpi.toml").to_string_lossy().into()));
-    let screen_user = arg(&args, "--screen-user").unwrap_or("ogbpi".into());
+    let screen_user = arg(&args, "--screen-user").unwrap_or("ogbpi-ui".into());
     let poweroff: Vec<String> = match args.iter().position(|a| a == "--poweroff") {
         Some(i) => args[i + 1..].to_vec(),
         None => vec!["systemctl".into(), "poweroff".into()],

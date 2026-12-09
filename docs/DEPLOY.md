@@ -68,7 +68,7 @@ was not readable", click **Ignore**. Everything on the card will be erased.
 |---|---|
 | **Hostname** | A name that doesn't say what it is or whose it is, e.g. `field-07`. This guide writes `ogbpi`; use your name wherever you see `ogbpi.local`. |
 | **Localisation** | Your capital city / time zone and keyboard layout. This also sets the Wi-Fi country. |
-| **User** | Username: not `pi`, `admin` or your name (e.g. `rig`). A strong password (only a fallback; SSH will use your key). |
+| **User** | Username: not `pi`, `admin`, `ogbpi-ui` or your name (e.g. `rig`). A strong password (only a fallback; SSH will use your key). |
 | **Wi-Fi** | **Network name (SSID)** exactly as written, capitals included, and the **password**. Tick "Hidden" only if your network is hidden. If Imager offers your Mac's current network, accept only if the Pi will use that network. |
 | **Remote access** | **Enable SSH** → **Use public key authentication** → paste your key (`Cmd + V`; it is on the clipboard from step 2). Imager may fill it in itself. |
 | **Raspberry Pi Connect** | **Off** (skip). The rig is reached by SSH only. |

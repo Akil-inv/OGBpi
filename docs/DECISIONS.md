@@ -654,9 +654,9 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
 | `fo-flight-restore` | root | Applies flight mode before networking starts |
 | `fo-core` | root | Always restarted; systemd watchdog; runs the clean shutdown sequence when stopped |
 | `fo-health` | root | Separate; systemd watchdog |
-| `fo-screen` | user `ogbpi` | Restarted on failure |
-| `fo-checks` | user `ogbpi` | Lowest CPU and disk priority; frozen by the core during dumps |
-| `fo-config-web` | user `ogbpi` | Socket-activated, localhost only |
+| `fo-screen` | user `ogbpi-ui` | Restarted on failure |
+| `fo-checks` | user `ogbpi-ui` | Lowest CPU and disk priority; frozen by the core during dumps |
+| `fo-config-web` | user `ogbpi-ui` | Socket-activated, localhost only |
 
 - udev only notifies `fo-core` that a disk appeared or left. Nothing automounts.
 - Overnight vault check and idle shutdown are scheduled inside `fo-core`.
@@ -681,7 +681,7 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
   "FieldBackup" after ~30 s.
 
 ### Users
-- System user `ogbpi` (no fixed uid), in `video` and `input` only (screen and touch).
+- System user `ogbpi-ui` (no fixed uid), in `video` and `input` only (screen and touch).
 
 ### Time and time zone
 - **Time:** the system runs on **UTC**. RTC (CR2032) through power-offs; network
@@ -754,7 +754,7 @@ Owns everything that must always work:
   - name, version, title, icon, Menu entry
   - its screens (entry points)
   - status lines it adds to the status pane (e.g. `Logger · synced 14:05`)
-  - an optional background service (its own systemd unit, user `ogbpi`, with a
+  - an optional background service (its own systemd unit, user `ogbpi-ui`, with a
     health contract as in §5)
   - the `fo-ctl` commands it needs, and the kit version it was built for
 - Built as apps on the same kit: Photos, History, Alerts, System, Settings (view),

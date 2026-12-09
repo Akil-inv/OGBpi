@@ -7,7 +7,7 @@
 # What it does, in order:
 #   1. packages (python3-pil, nftables), Rust (rustup) unless --prebuilt
 #   2. builds fo-core, fo-ctl, fo-health on the Pi (native, release)
-#   3. user `ogbpi` (screen), folders /var/lib/ogbpi (data) and /opt/ogbpi (programs)
+#   3. user `ogbpi-ui` (screen; never a login account), folders /var/lib/ogbpi (data) and /opt/ogbpi (programs)
 #   4. setup file (first run only), flight mode saved OFF (first run only)
 #   5. systemd units, udev rule, tmpfiles, journal in RAM, hardware watchdog
 #   6. firmware: usb_max_current_enable=1, checks the RTC charging line is absent,
@@ -66,10 +66,18 @@ install -m 0755 "$REPO/bin/ogbpi-maint" "$BIN/ogbpi-maint"
 install -m 0755 "$REPO/bin/ogbpi-app" "$BIN/ogbpi-app"
 
 say "3. User and folders"
-id ogbpi >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/ogbpi-home --shell /usr/sbin/nologin ogbpi
-usermod -a -G video,input ogbpi
+# The screen's own account: no login, no sudo, separate from the owner's login.
+SVC=ogbpi-ui
+if id "$SVC" >/dev/null 2>&1; then
+  if id -nG "$SVC" | tr ' ' '\n' | grep -qx sudo || [ "$(id -u "$SVC")" -ge 1000 ]; then
+    echo "The account '$SVC' is a login/admin account. It must be the rig's own account. Stopping."; exit 1
+  fi
+else
+  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$SVC"
+fi
+usermod -a -G video,input "$SVC"
 install -d -m 0755 "$DATA" "$OPT"
-install -d -m 0755 -o ogbpi -g ogbpi "$DATA/screen"
+install -d -m 0755 -o "$SVC" -g "$SVC" "$DATA/screen"
 # Screen code: replaced as a whole (apps installed with ogbpi-app are kept).
 mkdir -p "$OPT/screen.new"
 cp -a "$REPO/screen/ogbpi_screen" "$OPT/screen.new/"
