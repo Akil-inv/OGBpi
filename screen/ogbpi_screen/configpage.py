@@ -65,7 +65,7 @@ def page(schema, msg=None, ok=False, users=None, values=None):
     for s in schema.get("settings", []):
         cur = (values or {}).get(s["key"], s.get("current", ""))
         rng = f" ({s['min']}–{s['max']} {s.get('unit', '')})" if s["type"] == "int" else \
-            f" ({s.get('pattern', '')})"
+            f" ({' or '.join(s['options'])})" if s.get("options") else f" ({s.get('pattern', '')})"
         out.append(f"<label>{html.escape(s['key'].replace('_', ' '))}<small> · {html.escape(s.get('help', ''))}"
                    f"{html.escape(rng)}</small></label>")
         kind = "number" if s["type"] == "int" else "text"
@@ -145,8 +145,29 @@ def main():
         srv.shutdown()
 
     threading.Thread(target=idle_exit, daemon=True).start()
+
+    # While this page is open the rig stays awake (a busy heartbeat for the core).
+    hb = os.path.join(os.environ.get("OGBPI_RUN", "/run/ogbpi"), "hb", "config.json")
+
+    def heartbeat():
+        while True:
+            try:
+                with open(hb + ".tmp", "w") as f:
+                    json.dump({"at": int(time.time()), "busy": True}, f)
+                os.replace(hb + ".tmp", hb)
+            except OSError:
+                pass
+            time.sleep(20)
+
+    threading.Thread(target=heartbeat, daemon=True).start()
     print("config page on localhost", file=sys.stderr, flush=True)
-    srv.serve_forever()
+    try:
+        srv.serve_forever()
+    finally:
+        try:
+            os.remove(hb)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

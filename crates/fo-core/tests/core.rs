@@ -580,26 +580,50 @@ fn amber_alerts_dismiss_red_stay() {
 }
 
 #[test]
-fn idle_shutdown_off_shows_a_desk_mode_alert() {
+fn testbed_profile_never_powers_off_and_is_always_shown() {
+    use fo_core::core::{local_time, profile_on, Profile};
     let t = T::new();
-    let has = |t: &T| {
+    let profile_alert = |t: &T| {
         t.status()["alerts"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|a| a["text"].as_str().unwrap().starts_with("Idle shutdown is off"))
+            .filter_map(|a| a["text"].as_str().map(String::from))
+            .find(|a| a.starts_with("Profile: "))
     };
-    t.core
-        .config_apply("users = [\"A\"]\n[settings]\nidle_shutdown_min = 0\n")
-        .unwrap();
-    assert!(has(&t));
-    assert!(!t.core.idle_shutdown_due());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let day = |d: i64| local_time((now as i64 + d * 86_400) as u64).0;
+    // Field: no profile alert.
+    t.core.config_apply("users = [\"A\"]\n").unwrap();
+    assert_eq!(profile_alert(&t), None);
+    assert_eq!(t.status()["profile"]["name"], "field");
+    // Test bed: needs an end date, at most 14 days ahead.
     assert!(t
         .core
-        .config_apply("users = [\"A\"]\n[settings]\nidle_shutdown_min = 3\n")
+        .config_apply("users = [\"A\"]\n[settings]\nprofile = \"testbed\"\n")
         .is_err());
+    let far = format!(
+        "users = [\"A\"]\n[settings]\nprofile = \"testbed\"\ntestbed_until = \"{}\"\n",
+        day(20)
+    );
+    assert!(t.core.config_apply(&far).is_err());
+    let ok = format!(
+        "users = [\"A\"]\n[settings]\nprofile = \"testbed\"\ntestbed_until = \"{}\"\nidle_shutdown_min = 5\n",
+        day(3)
+    );
+    t.core.config_apply(&ok).unwrap();
+    assert!(profile_alert(&t).unwrap().contains("TEST BED"));
+    assert_eq!(t.status()["profile"]["name"], "testbed");
+    assert!(!t.core.idle_shutdown_due());
+    // Past its last day: field rules again, and it says so.
+    let cfg = fo_core::config::Config::parse(&ok.replace(&day(3), &day(-1))).unwrap();
+    assert!(matches!(profile_on(&cfg, &day(0)), Profile::TestbedEnded(_)));
+    // Back to field: the alert goes.
     t.core
-        .config_apply("users = [\"A\"]\n[settings]\nidle_shutdown_min = 15\n")
+        .config_apply("users = [\"A\"]\n[settings]\nprofile = \"field\"\n")
         .unwrap();
-    assert!(!has(&t));
+    assert_eq!(profile_alert(&t), None);
 }

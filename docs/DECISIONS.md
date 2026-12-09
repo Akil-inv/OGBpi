@@ -556,21 +556,38 @@ systemd; the Pi's power button, idle shutdown, the overnight check finishing and
   journal). Per-file fsync, atomic renames, append-only lists and the next run's
   checks mean nothing is lost, but the run must be redone.
 
-### Idle shutdown
-- **After 15 minutes idle** (`IDLE_SHUTDOWN_MIN`, default 15, a setting) the rig
-  shuts down through the clean sequence, to save the bank.
-- **Idle means none of these is running:** a backup or re-verify, the vault health
-  check, any background process (shot checks, thumbnails, publishing), an open
-  SSH session (OpenSSH or Tailscale SSH), someone watching the mirror, or the
-  config page. The timer restarts when any of them ends.
-- A touch on the screen also restarts the timer, so review is never cut off.
-- Every power-off the core decides (idle, end of vault check) is written to
-  `/var/lib/ogbpi/core.log`, which survives reboots (the journal does not).
-- **0 = never** (desk use, e.g. remote testing over Tailscale): no idle shutdown and
-  no power-off after the overnight vault check. Set it back before the trip.
-  While it is 0 an amber alert says so.
-- **The mirror cannot shut the rig down** (nobody may be near it to switch it back
-  on); only the rig's own screen or `fo-ctl shutdown` over SSH.
+### Power profiles: when the rig sleeps and when it stays awake
+One setting, `profile`, on the config page. The rig has no "sleep": it is either
+on or powered off, and a powered-off Pi can only be started by someone at it
+(power button or replugging). So the rules are about when it may power itself off.
+
+| | **Field** (default; the trip) | **Test bed** (desk, remote testing) |
+|---|---|---|
+| Idle shutdown | After `idle_shutdown_min` (15) with nothing going on | **Never** |
+| After the overnight vault check | Powers off | Stays on |
+| Ends | — | **By itself** after `testbed_until` (last day, at most 14 days ahead); field rules return |
+| Shown | — | Amber alert "Profile: TEST BED until …" at all times; Settings shows it |
+| Screen | Dims after 2 min; a touch wakes it | Same |
+
+**Field: what keeps it awake** (the idle timer restarts while any is true):
+a backup, re-verify or queued card; the vault check running; a background program
+reporting busy; an open SSH session (OpenSSH or Tailscale SSH); the config page
+open (it closes itself after 10 idle minutes); a touch on the screen or a tap in
+the mirror. **Just looking** at the screen or the mirror does not: a forgotten
+browser tab must not drain the bank.
+
+**Who can power it off, in both profiles:** the rig's own Power button (double
+tap), `sudo fo-ctl shutdown` over SSH, and, in field only, the idle timer and the
+end of the vault check. **The mirror never can** (nobody may be near the rig to
+switch it back on), and the mirror can't turn flight mode on (it would cut Wi-Fi).
+
+**The screen app stays alive** on its own: systemd restarts it if it stops;
+fo-health restarts it if its heartbeat stops (3 times in 10 minutes, then the Rust
+fallback screen shows the backup result).
+
+Every power-off the core decides is written with its reason to
+`/var/lib/ogbpi/core.log`, which survives reboots (the journal is in RAM).
+`idle_shutdown_min = 0` from older setup files is read as 15 (with an alert).
 
 ### Vault layout
 ```

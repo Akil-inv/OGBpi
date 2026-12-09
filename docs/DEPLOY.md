@@ -165,6 +165,11 @@ and `sudo systemctl restart fo-screen`.
 Also note: copy speed (System app), `vcgencmd get_throttled` after a full dump
 (expect `0x0`), CPU temperature.
 
+## 4a. Leaving it on for remote testing (test-bed profile)
+On the config page set **profile = testbed** and **testbed_until** = the last day
+(at most 14 days ahead). The rig then never powers off by itself; an amber alert
+says so. After that day it goes back to field rules by itself.
+
 ## 4b. Simulated cards (no reader needed, works remotely)
 Copy some photos to the Pi (from the Mac), then run the five card scenarios on a
 virtual 4 GB card while you watch the mirror. The vault must be plugged in.
