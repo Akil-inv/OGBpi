@@ -115,56 +115,29 @@ impl Paths {
     }
 }
 
-/// Alerts about the power profile all start with this (kept in step with the setup file).
+/// Alerts about the power profile all start with this (kept in step with the mirror).
 const PROFILE_ALERT: &str = "Profile: ";
-/// Longest test-bed period that can be set (it must end before a trip is forgotten).
-pub const TESTBED_MAX_DAYS: u64 = 14;
 
-/// The power profile in force today (docs/DECISIONS.md, Power profiles).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The power profile (docs/DECISIONS.md, Power profiles): **test bed while the
+/// mirror is on** (never powers off by itself), **field otherwise**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
     Field,
-    /// Test bed until this local date (inclusive).
-    Testbed(String),
-    /// Test bed was set but its last day has passed: field rules apply.
-    TestbedEnded(String),
+    Testbed,
 }
 
-pub fn profile_on(cfg: &Config, today: &str) -> Profile {
-    let s = &cfg.settings;
-    if s.profile == "testbed" {
-        if today <= s.testbed_until.as_str() {
-            Profile::Testbed(s.testbed_until.clone())
-        } else {
-            Profile::TestbedEnded(s.testbed_until.clone())
-        }
-    } else {
-        Profile::Field
-    }
-}
-
-fn profile_alert(p: &Profile, idle_zero: bool) -> Option<(&'static str, String)> {
+fn profile_alert(p: Profile, idle_zero: bool) -> Option<(&'static str, String)> {
     match p {
-        Profile::Testbed(d) => Some((
+        Profile::Testbed => Some((
             "amber",
-            format!("{PROFILE_ALERT}TEST BED until {d}: never powers off by itself"),
-        )),
-        Profile::TestbedEnded(d) => Some((
-            "amber",
-            format!("{PROFILE_ALERT}test bed ended {d}: field rules apply (idle shutdown on)"),
+            format!("{PROFILE_ALERT}TEST BED (mirror on): won't power off by itself"),
         )),
         Profile::Field if idle_zero => Some((
             "amber",
-            format!(
-                "{PROFILE_ALERT}idle_shutdown_min 0 is no longer used (15 applies): for desk use set profile testbed"
-            ),
+            format!("{PROFILE_ALERT}idle_shutdown_min 0 is no longer used: 15 applies"),
         )),
         Profile::Field => None,
     }
-}
-
-fn today() -> String {
-    local_time(now()).0
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -881,7 +854,25 @@ impl Core {
     // ---- status -------------------------------------------------------------------------
 
     pub fn status(&self) -> Value {
-        Self::status_of(&self.st.lock().unwrap(), &self.config())
+        let mut v = Self::status_of(&self.st.lock().unwrap(), &self.config());
+        let p = if self.profile() == Profile::Testbed {
+            "testbed"
+        } else {
+            "field"
+        };
+        v["profile"] = json!({ "name": p });
+        v
+    }
+
+    /// Test bed while the mirror is on (`<run>/mirror.json`, written by `ogbpi-maint
+    /// mirror on`, gone at reboot) and flight mode is off; field otherwise.
+    pub fn profile(&self) -> Profile {
+        let run = self.paths.status_file.parent().unwrap_or(Path::new("/"));
+        if run.join("mirror.json").exists() && !flight::saved(&self.paths.data_dir) {
+            Profile::Testbed
+        } else {
+            Profile::Field
+        }
     }
 
     fn status_of(st: &State, cfg: &Config) -> Value {
@@ -929,8 +920,8 @@ impl Core {
         st.last_status_write = Some(t);
         let cfg = self.config();
         // The profile is always shown while it is not plain field use, so it can't be forgotten.
-        let prof = profile_on(&cfg, &today());
-        let want = profile_alert(&prof, cfg.settings.idle_shutdown_min == 0);
+        let prof = self.profile();
+        let want = profile_alert(prof, cfg.settings.idle_shutdown_min == 0);
         let have = st
             .alerts
             .iter()
@@ -943,11 +934,7 @@ impl Core {
             }
         }
         let mut v = Self::status_of(st, &cfg);
-        v["profile"] = match &prof {
-            Profile::Field => json!({"name": "field"}),
-            Profile::Testbed(d) => json!({"name": "testbed", "until": d}),
-            Profile::TestbedEnded(d) => json!({"name": "field", "testbed_ended": d}),
-        };
+        v["profile"] = json!({"name": if prof == Profile::Testbed { "testbed" } else { "field" }});
         let mut data = serde_json::to_vec_pretty(&v).unwrap_or_default();
         data.push(b'\n');
         let _ = fsutil::atomic_write(&self.paths.status_file, &data);
@@ -1014,10 +1001,10 @@ impl Core {
         log_line(&self.paths.data_dir, &v);
     }
 
-    /// True when the field profile's idle limit is reached (never in the test-bed profile).
+    /// True when the idle limit is reached (never in the test bed, i.e. while the mirror is on).
     pub fn idle_shutdown_due(&self) -> bool {
         let cfg = self.config();
-        if matches!(profile_on(&cfg, &today()), Profile::Testbed(_)) {
+        if self.profile() == Profile::Testbed {
             let _ = self.idle_for(); // keep the timer honest for when the profile ends
             return false;
         }
@@ -1572,7 +1559,7 @@ impl Core {
         let idle = st.run.is_none() && st.queue.is_empty();
         drop(st);
         // Done: power off to save the bank (only if nothing else is going on).
-        let never = matches!(profile_on(&self.config(), &today()), Profile::Testbed(_));
+        let never = self.profile() == Profile::Testbed;
         if done && idle && !never && crate::core::ssh_sessions() == 0 {
             log_line(&self.paths.data_dir, &json!({"power_off": "vault check complete"}));
             if let Some(off) = self.power_off.lock().unwrap().as_ref() {
@@ -1597,12 +1584,6 @@ impl Core {
                  "help": "Field profile: power off after this long with nothing going on", "current": c.settings.idle_shutdown_min},
                 {"key": "vault_check_window", "type": "window", "pattern": "HH:MM-HH:MM",
                  "help": "When the overnight vault check runs", "current": c.settings.vault_check_window},
-                {"key": "profile", "type": "choice", "options": ["field", "testbed"],
-                 "help": "field: powers off when idle. testbed: never powers off by itself (desk and remote testing)",
-                 "current": c.settings.profile},
-                {"key": "testbed_until", "type": "date", "pattern": "YYYY-MM-DD",
-                 "help": format!("Last day of the test bed (at most {TESTBED_MAX_DAYS} days ahead); then field rules return by themselves"),
-                 "current": c.settings.testbed_until},
             ],
         })
     }
@@ -1610,13 +1591,6 @@ impl Core {
     /// Replace the setup file with `text` after checking it. The old one is kept.
     pub fn config_apply(&self, text: &str) -> Result<Value, String> {
         let cfg = Config::parse(text)?;
-        if cfg.settings.profile == "testbed" {
-            let (from, to) = (today(), local_time(now() + TESTBED_MAX_DAYS * 86_400).0);
-            let d = cfg.settings.testbed_until.as_str();
-            if d < from.as_str() || d > to.as_str() {
-                return Err(format!("testbed_until must be between {from} and {to}"));
-            }
-        }
         let f = &self.paths.config_file;
         if let Ok(old) = fs::read(f) {
             let keep = f.with_extension(format!("toml.{}", now()));

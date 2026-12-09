@@ -165,10 +165,11 @@ and `sudo systemctl restart fo-screen`.
 Also note: copy speed (System app), `vcgencmd get_throttled` after a full dump
 (expect `0x0`), CPU temperature.
 
-## 4a. Leaving it on for remote testing (test-bed profile)
-On the config page set **profile = testbed** and **testbed_until** = the last day
-(at most 14 days ahead). The rig then never powers off by itself; an amber alert
-says so. After that day it goes back to field rules by itself.
+## 4a. Leaving it on for remote testing
+Turn the mirror on (`sudo ogbpi-maint mirror on`): while it is on the rig is a
+**test bed** and never powers itself off (amber alert says so). Mirror off, a
+reboot or flight mode on: back to **field** rules (power off after 15 idle min).
+After a remote reboot, log in over SSH within 15 minutes and turn the mirror on again.
 
 ## 4b. Simulated cards (no reader needed, works remotely)
 Copy some photos to the Pi (from the Mac), then run the five card scenarios on a

@@ -557,29 +557,31 @@ systemd; the Pi's power button, idle shutdown, the overnight check finishing and
   checks mean nothing is lost, but the run must be redone.
 
 ### Power profiles: when the rig sleeps and when it stays awake
-One setting, `profile`, on the config page. The rig has no "sleep": it is either
-on or powered off, and a powered-off Pi can only be started by someone at it
-(power button or replugging). So the rules are about when it may power itself off.
+The rig has no "sleep": it is on or powered off, and a powered-off Pi can only be
+started by someone at it (power button or replugging). So the rules are about
+when it may power itself off. **No setting: the mirror decides.**
 
-| | **Field** (default; the trip) | **Test bed** (desk, remote testing) |
+| | **Field** (mirror off: the trip, the rig's own screen) | **Test bed** (mirror on: desk, remote testing) |
 |---|---|---|
 | Idle shutdown | After `idle_shutdown_min` (15) with nothing going on | **Never** |
 | After the overnight vault check | Powers off | Stays on |
-| Ends | — | **By itself** after `testbed_until` (last day, at most 14 days ahead); field rules return |
-| Shown | — | Amber alert "Profile: TEST BED until …" at all times; Settings shows it |
-| Screen | Dims after 2 min; a touch wakes it | Same |
+| Starts / ends | Default | `sudo ogbpi-maint mirror on` / `mirror off`, a reboot, or flight mode on |
+| Shown | — | Amber alert "Profile: TEST BED (mirror on)"; Settings shows it |
 
-**Field: what keeps it awake** (the idle timer restarts while any is true):
-a backup, re-verify or queued card; the vault check running; a background program
+**Field: what keeps it awake** (the idle timer restarts while any is true): a
+backup, re-verify or queued card; the vault check running; a background program
 reporting busy; an open SSH session (OpenSSH or Tailscale SSH); the config page
-open (it closes itself after 10 idle minutes); a touch on the screen or a tap in
-the mirror. **Just looking** at the screen or the mirror does not: a forgotten
-browser tab must not drain the bank.
+open (it closes itself after 10 idle minutes); a touch on the screen. Just
+looking at the screen does not.
 
-**Who can power it off, in both profiles:** the rig's own Power button (double
-tap), `sudo fo-ctl shutdown` over SSH, and, in field only, the idle timer and the
-end of the vault check. **The mirror never can** (nobody may be near the rig to
-switch it back on), and the mirror can't turn flight mode on (it would cut Wi-Fi).
+**Who can power it off:** the rig's own Power button (double tap) and `sudo
+fo-ctl shutdown` over SSH, always; the idle timer and the end of the vault check
+in field only. **The mirror never can**, and it can't turn flight mode on: either
+would leave nobody able to reach the rig.
+
+**Guard rails:** the mirror is off after every reboot (`/run` is in RAM) and while
+flight mode is on, so the field rules return by themselves; in the field, flight
+mode is on, so the test bed can't stay on by mistake.
 
 **The screen app stays alive** on its own: systemd restarts it if it stops;
 fo-health restarts it if its heartbeat stops (3 times in 10 minutes, then the Rust

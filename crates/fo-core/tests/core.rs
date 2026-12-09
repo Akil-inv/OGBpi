@@ -580,8 +580,7 @@ fn amber_alerts_dismiss_red_stay() {
 }
 
 #[test]
-fn testbed_profile_never_powers_off_and_is_always_shown() {
-    use fo_core::core::{local_time, profile_on, Profile};
+fn mirror_on_is_test_bed_mirror_off_is_field() {
     let t = T::new();
     let profile_alert = |t: &T| {
         t.status()["alerts"]
@@ -591,39 +590,28 @@ fn testbed_profile_never_powers_off_and_is_always_shown() {
             .filter_map(|a| a["text"].as_str().map(String::from))
             .find(|a| a.starts_with("Profile: "))
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let day = |d: i64| local_time((now as i64 + d * 86_400) as u64).0;
-    // Field: no profile alert.
-    t.core.config_apply("users = [\"A\"]\n").unwrap();
-    assert_eq!(profile_alert(&t), None);
-    assert_eq!(t.status()["profile"]["name"], "field");
-    // Test bed: needs an end date, at most 14 days ahead.
-    assert!(t
-        .core
-        .config_apply("users = [\"A\"]\n[settings]\nprofile = \"testbed\"\n")
-        .is_err());
-    let far = format!(
-        "users = [\"A\"]\n[settings]\nprofile = \"testbed\"\ntestbed_until = \"{}\"\n",
-        day(20)
-    );
-    assert!(t.core.config_apply(&far).is_err());
-    let ok = format!(
-        "users = [\"A\"]\n[settings]\nprofile = \"testbed\"\ntestbed_until = \"{}\"\nidle_shutdown_min = 5\n",
-        day(3)
-    );
-    t.core.config_apply(&ok).unwrap();
-    assert!(profile_alert(&t).unwrap().contains("TEST BED"));
-    assert_eq!(t.status()["profile"]["name"], "testbed");
-    assert!(!t.core.idle_shutdown_due());
-    // Past its last day: field rules again, and it says so.
-    let cfg = fo_core::config::Config::parse(&ok.replace(&day(3), &day(-1))).unwrap();
-    assert!(matches!(profile_on(&cfg, &day(0)), Profile::TestbedEnded(_)));
-    // Back to field: the alert goes.
+    let mirror = t.tmp.path().join("run/mirror.json");
+    fs::create_dir_all(mirror.parent().unwrap()).unwrap();
+    // Field: idle shutdown applies, nothing shown.
     t.core
-        .config_apply("users = [\"A\"]\n[settings]\nprofile = \"field\"\n")
+        .config_apply("users = [\"A\"]\n[settings]\nidle_shutdown_min = 5\n")
         .unwrap();
+    assert_eq!(t.status()["profile"]["name"], "field");
+    assert_eq!(profile_alert(&t), None);
+    // Mirror on (flight off): test bed, never powers off by itself, always shown.
+    t.core.flight(false).unwrap();
+    fs::write(&mirror, r#"{"code":"123456","port":8090}"#).unwrap();
+    t.core.flight(false).unwrap(); // any call that publishes status
+    assert_eq!(t.status()["profile"]["name"], "testbed");
+    assert!(profile_alert(&t).unwrap().contains("TEST BED"));
+    assert!(!t.core.idle_shutdown_due());
+    // Flight mode on: the mirror is off, so field again.
+    t.core.flight(true).unwrap();
+    assert_eq!(t.status()["profile"]["name"], "field");
+    // Mirror off: field, alert gone.
+    t.core.flight(false).unwrap();
+    fs::remove_file(&mirror).unwrap();
+    t.core.flight(false).unwrap();
+    assert_eq!(t.status()["profile"]["name"], "field");
     assert_eq!(profile_alert(&t), None);
 }

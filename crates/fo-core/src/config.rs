@@ -24,10 +24,6 @@ pub struct Settings {
     pub idle_shutdown_min: u32,
     /// Overnight vault check window, local time "HH:MM-HH:MM".
     pub vault_check_window: String,
-    /// "field" (default) or "testbed". See docs/DECISIONS.md, Power profiles.
-    pub profile: String,
-    /// Last day of the test-bed profile, local "YYYY-MM-DD" (required for testbed).
-    pub testbed_until: String,
 }
 
 impl Default for Config {
@@ -46,8 +42,6 @@ impl Default for Settings {
             vault_reserve_gb: 10,
             idle_shutdown_min: 15,
             vault_check_window: "02:00-04:00".into(),
-            profile: "field".into(),
-            testbed_until: String::new(),
         }
     }
 }
@@ -91,21 +85,9 @@ impl Config {
         if !(1..=500).contains(&s.vault_reserve_gb) {
             return Err("vault_reserve_gb must be 1–500".into());
         }
-        // 0 is still read (older files) but means the default 15: "never" is the test-bed profile.
+        // 0 is still read (older files) but means the default 15: "never" is the mirror (test bed).
         if s.idle_shutdown_min != 0 && !(5..=240).contains(&s.idle_shutdown_min) {
             return Err("idle_shutdown_min must be 5–240".into());
-        }
-        match s.profile.as_str() {
-            "field" => {}
-            "testbed" => {
-                if !is_date(&s.testbed_until) {
-                    return Err("testbed needs testbed_until, the last day, like 2026-12-17".into());
-                }
-            }
-            _ => return Err("profile must be field or testbed".into()),
-        }
-        if !s.testbed_until.is_empty() && !is_date(&s.testbed_until) {
-            return Err("testbed_until must look like 2026-12-17".into());
         }
         parse_window(&s.vault_check_window).ok_or("vault_check_window must look like 02:00-04:00")?;
         Ok(())
@@ -118,18 +100,6 @@ impl Config {
     pub fn reserve_bytes(&self) -> u64 {
         self.settings.vault_reserve_gb * GB
     }
-}
-
-/// "YYYY-MM-DD" with a plausible month and day.
-pub fn is_date(s: &str) -> bool {
-    let p: Vec<&str> = s.split('-').collect();
-    p.len() == 3
-        && p[0].len() == 4
-        && p[1].len() == 2
-        && p[2].len() == 2
-        && p.iter().all(|x| x.bytes().all(|b| b.is_ascii_digit()))
-        && (1..=12).contains(&p[1].parse::<u32>().unwrap_or(0))
-        && (1..=31).contains(&p[2].parse::<u32>().unwrap_or(0))
 }
 
 /// "HH:MM-HH:MM" → minutes after midnight (start, end).

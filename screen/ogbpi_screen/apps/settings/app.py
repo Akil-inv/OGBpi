@@ -13,9 +13,7 @@ class App:
         s = st.get("settings") or {}
         kit.title(c, "SETTINGS", "View only", "Edit on the config page over SSH")
         prof = st.get("profile") or {}
-        u = (prof.get("until") or "0000-01-01").split("-")
-        until = f"{int(u[2])} {'JanFebMarAprMayJunJulAugSepOctNovDec'[3 * int(u[1]) - 3:3 * int(u[1])]}"
-        prof_txt = f"Test bed to {until}" if prof.get("name") == "testbed" else "Field"
+        prof_txt = "Test bed (mirror on)" if prof.get("name") == "testbed" else "Field"
         rows = [("Profile", prof_txt),
                 ("Users", ", ".join(st.get("users") or [])),
                 ("Vault reserve", f"{s.get('vault_reserve_gb', '?')} GB"),
