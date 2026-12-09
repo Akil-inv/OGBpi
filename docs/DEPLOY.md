@@ -165,6 +165,18 @@ and `sudo systemctl restart fo-screen`.
 Also note: copy speed (System app), `vcgencmd get_throttled` after a full dump
 (expect `0x0`), CPU temperature.
 
+## 4b. Simulated cards (no reader needed, works remotely)
+Copy some photos to the Pi (from the Mac), then run the five card scenarios on a
+virtual 4 GB card while you watch the mirror. The vault must be plugged in.
+```bash
+rsync -av ~/Pictures/SomeShoot/ ogbpi@<pi>:simphotos/
+```
+```bash
+sudo ogbpi-simcard
+```
+1 first backup · 2 same card again · 3 new photos added · 4 formatted with new
+photos · 5 blank card. Each prints PASS or CHECK and waits for Enter.
+
 ## 5. If something is wrong
 ```bash
 journalctl -u fo-core -u fo-screen -u fo-health -b --no-pager | tail -100

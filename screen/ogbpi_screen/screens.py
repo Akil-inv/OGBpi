@@ -352,8 +352,9 @@ def s07_verified(ctx, last):
     kit.panes(c, bg="green_bg", left="green_pane", right="green_pane")
     kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="green")
     c.icon(20, 72, "check", 26, fill="green")
-    c.text(52, 72, "Re-verified" if rv else "Verified", 22, "Bold")
-    c.text(20, 104, "SAFE TO FORMAT", 15, "Bold", fill="green")
+    empty = not rv and (o.get("files_on_card") == 0)
+    c.text(52, 72, "Re-verified" if rv else ("Card is empty" if empty else "Verified"), 22, "Bold")
+    c.text(20, 104, "Nothing on it to back up" if empty else "SAFE TO FORMAT", 15, "Bold", fill="green")
     if rv:
         rows = [("Checked", f"{rv.get('checked')} files · {gb(rv.get('bytes'))}"),
                 ("Matched", f"{rv.get('matched')} card = vault = record"),

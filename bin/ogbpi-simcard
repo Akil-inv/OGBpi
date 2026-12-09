@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""ogbpi-simcard: test the rig with a virtual camera card (no card reader needed).
+
+    sudo ogbpi-simcard [--photos DIR] [--no-pause] [--keep]
+
+Runs five scenarios on ONE virtual 4 GB card, the way a real card would be used:
+
+  1. First backup          set A on the card                     → all of A copied, green
+  2. Same card again       nothing changed                       → nothing copied, green
+  3. New photos added      set B added next to A                 → only B copied, green
+  4. Formatted, new photos card formatted (new card ID), set C   → all of C copied, green
+  5. Blank card            card formatted, no files              → "Card is empty", nothing copied
+
+After each one it prints the result, checks it against the expectation, and
+waits for Enter so you can look at the screen (mirror). The vault must be
+connected. Your photos are only read; the vault is only written by the rig.
+
+Photos: put some on the Pi first, e.g. from the Mac:
+    rsync -av ~/Pictures/SomeShoot/ ogbpi@<pi>:simphotos/
+The script splits them into sets A, B, C of up to 1.2 GB each (sorted by name).
+"""
+
+import argparse
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+SET_LIMIT = 1_200_000_000      # bytes per photo set; A + B must fit on the 4 GB card
+CARD_SIZE = "4G"
+WORK = os.environ.get("OGBPI_SIM_DIR", "/var/tmp/ogbpi-sim")
+CTL = os.environ.get("OGBPI_FO_CTL", "fo-ctl")
+
+
+def run(*cmd, check=True):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        sys.exit(f"failed: {' '.join(cmd)}\n{r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def ctl(*args):
+    r = subprocess.run([CTL, *args], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        sys.exit(f"fo-ctl {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
+
+
+def status():
+    r = ctl("status")
+    if not r.get("ok"):
+        sys.exit(f"the core does not answer: {r}")
+    return r["result"]
+
+
+class Card:
+    """One virtual card: an image file on a loop device."""
+
+    def __init__(self):
+        os.makedirs(WORK, exist_ok=True)
+        self.img = os.path.join(WORK, "card.img")
+        self.mnt = os.path.join(WORK, "mnt")
+        self.dev = None
+        # exFAT like a real card; FAT32 if exFAT tools are missing. OGBPI_SIM_FS=ext4 for tests
+        # on machines that can't mount either.
+        self.mkfs = os.environ.get("OGBPI_SIM_FS") and "mkfs." + os.environ["OGBPI_SIM_FS"] or (
+            "mkfs.exfat" if shutil.which("mkfs.exfat") else "mkfs.vfat")
+
+    def format(self, label="SIMCARD"):
+        """Like formatting in the camera: empty, with a new serial (so a new card ID)."""
+        self.detach()
+        run("truncate", "-s", "0", self.img)
+        run("truncate", "-s", CARD_SIZE, self.img)
+        if self.mkfs == "mkfs.exfat":
+            run("mkfs.exfat", "-L", label, self.img)
+        elif self.mkfs == "mkfs.ext4":
+            run("mkfs.ext4", "-q", "-F", "-L", label, self.img)
+        else:
+            run("mkfs.vfat", "-n", label, self.img)
+
+    def attach(self):
+        if not self.dev:
+            self.dev = run("losetup", "-f", "--show", self.img)
+            run("blockdev", "--setrw", self.dev, check=False)
+
+    def detach(self):
+        if self.dev:
+            run("umount", self.mnt, check=False)
+            run("blockdev", "--setrw", self.dev, check=False)
+            run("losetup", "-d", self.dev, check=False)
+            self.dev = None
+
+    def write(self, files, folder="DCIM/100SIMUL"):
+        """Copy photos onto the card (as the camera would write them)."""
+        self.attach()
+        os.makedirs(self.mnt, exist_ok=True)
+        run("mount", self.dev, self.mnt)
+        try:
+            os.makedirs(os.path.join(self.mnt, folder), exist_ok=True)
+            for f in files:
+                shutil.copy2(f, os.path.join(self.mnt, folder, os.path.basename(f)))
+        finally:
+            run("umount", self.mnt)
+
+    def insert(self):
+        self.attach()
+        r = ctl("disk", "added", self.dev)
+        if not r.get("ok"):
+            sys.exit(f"the core refused the card: {r}")
+
+    def remove(self):
+        if self.dev:
+            ctl("disk", "removed", self.dev)
+            time.sleep(1)
+        self.detach()
+
+
+def wait_result(since, timeout=3600):
+    """Wait until the card is handled: a finished run, or a question on screen."""
+    t = time.time()
+    shown = None
+    while time.time() - t < timeout:
+        st = status()
+        q = st.get("questions") or []
+        if q:
+            return st, "question"
+        last = (st.get("last") or [None])[0]
+        if not st.get("run") and not st.get("queue") and last and last.get("finished_at", 0) >= since:
+            return st, "done"
+        run_ = st.get("run")
+        if run_:
+            total = run_.get("bytes_to_copy") or 0
+            pct = int(100 * (run_.get("verified_bytes") or 0) / total) if total else 0
+            line = f"   … {run_.get('phase', 'running')} {pct}%"
+            if line != shown:
+                print(line, flush=True)
+                shown = line
+        time.sleep(1)
+    return status(), "timeout"
+
+
+def files_in(folder):
+    out = []
+    for root, _, names in os.walk(folder):
+        for n in names:
+            if not n.startswith("."):
+                out.append(os.path.join(root, n))
+    return sorted(out)
+
+
+def split_sets(files):
+    sets, cur, size = [], [], 0
+    for f in files:
+        s = os.path.getsize(f)
+        if cur and size + s > SET_LIMIT:
+            sets.append(cur)
+            cur, size = [], 0
+            if len(sets) == 3:
+                break
+        if s <= SET_LIMIT:
+            cur.append(f)
+            size += s
+    if cur and len(sets) < 3:
+        sets.append(cur)
+    return sets
+
+
+def gbs(files):
+    return sum(os.path.getsize(f) for f in files) / 1e9
+
+
+def report(name, st, how, expect):
+    last = (st.get("last") or [{}])[0]
+    o = last.get("outcome") or {}
+    got = {
+        "verdict": last.get("verdict"),
+        "files_on_card": o.get("files_on_card"),
+        "copied": o.get("copied"),
+        "failed": len(o.get("failed") or []) + (o.get("recon_left") or 0),
+        "card_id": last.get("card_id"),
+        "note": last.get("refused"),
+    }
+    print(f"   result: {how}; verdict {got['verdict']}; on card {got['files_on_card']}; "
+          f"copied {got['copied']}; failed {got['failed']}" + (f"; note: {got['note']}" if got["note"] else ""))
+    if how == "question":
+        q = st["questions"][0]
+        print(f"   the screen asks: {q.get('label')} — suggests {q.get('suggest')} ({q.get('indicator')})")
+    bad = [f"{k}: expected {v}, got {got.get(k)}" for k, v in expect.items() if got.get(k) != v]
+    print(f"   {'PASS' if not bad else 'CHECK: ' + '; '.join(bad)}")
+    return got, not bad
+
+
+def pause(args, what):
+    if args.no_pause:
+        return
+    try:
+        input(f"   Look at the screen ({what}), then press Enter… ")
+    except EOFError:
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    user = os.environ.get("SUDO_USER") or pwd.getpwuid(os.getuid()).pw_name
+    home = pwd.getpwnam(user).pw_dir if user else os.path.expanduser("~")
+    ap.add_argument("--photos", default=os.path.join(home, "simphotos"))
+    ap.add_argument("--no-pause", action="store_true", help="don't wait for Enter between scenarios")
+    ap.add_argument("--keep", action="store_true", help="keep the card image afterwards")
+    args = ap.parse_args()
+    if os.geteuid() != 0:
+        sys.exit("run with sudo")
+
+    st = status()
+    if not st.get("vault"):
+        sys.exit("No vault connected: plug in the vault (or the stand-in drive) first.")
+    if st.get("run") or st.get("queue"):
+        sys.exit("A backup is running: wait until it is finished.")
+    if st.get("questions"):
+        sys.exit("A question is open on the screen: answer it first.")
+
+    files = files_in(args.photos)
+    if len(files) < 3:
+        sys.exit(f"Need at least 3 photos in {args.photos} (copy some from the Mac first).")
+    sets = split_sets(files)
+    while len(sets) < 3:          # few photos: split what there is into three
+        n = len(files)
+        sets = [files[: n // 3], files[n // 3: 2 * n // 3], files[2 * n // 3:]]
+    A, B, C = sets[:3]
+    print(f"Photos: set A {len(A)} files ({gbs(A):.2f} GB), B {len(B)} ({gbs(B):.2f} GB), "
+          f"C {len(C)} ({gbs(C):.2f} GB). Vault: {st['vault'].get('label') or 'connected'}.")
+    print(f"Card: one virtual {CARD_SIZE}B card ({Card().mkfs.split('.')[1]}).\n")
+
+    card = Card()
+    results = []
+    try:
+        scenarios = [
+            ("1. First backup", lambda: (card.format(), card.write(A)),
+             {"verdict": "Green", "files_on_card": len(A), "copied": len(A), "failed": 0}),
+            ("2. Same card again, nothing new", lambda: None,
+             {"verdict": "Green", "files_on_card": len(A), "copied": 0, "failed": 0}),
+            ("3. New photos added", lambda: card.write(B),
+             {"verdict": "Green", "files_on_card": len(A) + len(B), "copied": len(B), "failed": 0}),
+            ("4. Formatted in camera, all new photos", lambda: (card.format(), card.write(C)),
+             {"verdict": "Green", "files_on_card": len(C), "copied": len(C), "failed": 0}),
+            ("5. Blank card (formatted, no photos)", lambda: card.format(),
+             {"verdict": "Green", "files_on_card": 0, "copied": 0, "failed": 0}),
+        ]
+        ids = []
+        for name, prepare, expect in scenarios:
+            print(name)
+            card.remove()
+            prepare()
+            since = int(time.time())
+            card.insert()
+            st, how = wait_result(since)
+            got, ok = report(name, st, how, expect)
+            ids.append(got["card_id"])
+            if name.startswith("4") and len(ids) >= 4 and ids[3] == ids[2]:
+                print("   CHECK: the formatted card kept its old card ID")
+                ok = False
+            results.append((name, ok if expect else None))
+            pause(args, name)
+            if how == "question":
+                print("   (answer or ignore the question on the screen; removing the card closes it)")
+        card.remove()
+    finally:
+        card.detach()
+        if not args.keep:
+            try:
+                os.remove(card.img)
+            except OSError:
+                pass
+
+    print("\nSummary")
+    for name, ok in results:
+        print(f"  {'PASS ' if ok else ('look ' if ok is None else 'CHECK')}  {name}")
+    print("\nThe photos are now on the vault under DUMPS/ (one folder per card per day).")
+
+
+if __name__ == "__main__":
+    main()

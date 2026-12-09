@@ -64,6 +64,7 @@ for b in fo-core fo-ctl fo-health; do
 done
 install -m 0755 "$REPO/bin/ogbpi-maint" "$BIN/ogbpi-maint"
 install -m 0755 "$REPO/bin/ogbpi-app" "$BIN/ogbpi-app"
+install -m 0755 "$REPO/bin/ogbpi-simcard" "$BIN/ogbpi-simcard"
 
 say "3. User and folders"
 # The screen's own account: no login, no sudo, separate from the owner's login.
