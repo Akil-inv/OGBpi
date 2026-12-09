@@ -224,7 +224,9 @@ def main(argv=None):
                 apps = {n: ("disabled: " + s.disabled if s.disabled else ("error: " + s.error if s.error else "ok"))
                         for n, s in shell.apps.items()}
                 atomic_write(os.path.join(hb_dir, "screen.json"),
-                             json.dumps({"at": int(now), "drew": drew, "busy": False, "apps": apps}))
+                             json.dumps({"at": int(now), "drew": drew,
+                                         # Someone watching the mirror keeps the rig awake.
+                                         "busy": bool(mirror and mirror.watched()), "apps": apps}))
             except OSError as e:
                 log("heartbeat:", e)
         fds = [tch] if tch else []

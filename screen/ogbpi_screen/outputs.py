@@ -20,6 +20,7 @@ import os
 import queue
 import secrets
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image, ImageChops
@@ -141,6 +142,7 @@ class Mirror:
         self.cond = threading.Condition()
         self.seq = 0
         self.png = b""
+        self.last_seen = 0.0   # last frame request: someone is watching
         mirror = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -182,6 +184,7 @@ class Mirror:
                     self.end_headers()
                     self.wfile.write(body)
                 elif path == "/frame":
+                    mirror.last_seen = time.time()
                     after = int(params.get("after", "0") or 0)
                     with mirror.cond:
                         mirror.cond.wait_for(lambda: mirror.seq != after, timeout=15)
@@ -227,6 +230,10 @@ class Mirror:
             self.seq += 1
             self.png = buf.getvalue()
             self.cond.notify_all()
+
+    def watched(self, within=60):
+        """True while a browser has asked for a frame recently (it polls every ≤15 s)."""
+        return time.time() - self.last_seen < within
 
     def stop(self):
         self.server.shutdown()

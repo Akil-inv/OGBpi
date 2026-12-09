@@ -561,8 +561,11 @@ systemd; the Pi's power button, idle shutdown, the overnight check finishing and
   shuts down through the clean sequence, to save the bank.
 - **Idle means none of these is running:** a backup or re-verify, the vault health
   check, any background process (shot checks, thumbnails, publishing), an open
-  SSH session or the config page. The timer restarts when any of them ends.
+  SSH session (OpenSSH or Tailscale SSH), someone watching the mirror, or the
+  config page. The timer restarts when any of them ends.
 - A touch on the screen also restarts the timer, so review is never cut off.
+- Every power-off the core decides (idle, end of vault check) is written to
+  `/var/lib/ogbpi/core.log`, which survives reboots (the journal does not).
 - **0 = never** (desk use, e.g. remote testing over Tailscale): no idle shutdown and
   no power-off after the overnight vault check. Set it back before the trip.
   While it is 0 an amber alert says so.

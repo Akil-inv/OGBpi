@@ -947,6 +947,11 @@ impl Core {
         Some(t.elapsed())
     }
 
+    /// Write one event to the persistent core log (`<data>/core.log`; the journal is in RAM).
+    pub fn log_event(&self, v: Value) {
+        log_line(&self.paths.data_dir, &v);
+    }
+
     /// True when the idle limit (`idle_shutdown_min`, 0 = never) is reached.
     pub fn idle_shutdown_due(&self) -> bool {
         let min = self.config().settings.idle_shutdown_min as u64;
@@ -1062,10 +1067,26 @@ pub fn ssh_sessions() -> usize {
         .filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()))
         .filter(|e| {
             let c = fs::read(e.path().join("cmdline")).unwrap_or_default();
-            let c = String::from_utf8_lossy(&c);
-            (c.starts_with("sshd: ") || c.starts_with("sshd-session: ")) && c.contains('@')
+            let c = String::from_utf8_lossy(&c).replace('\0', " ");
+            // OpenSSH: "sshd: user@pts/0". Tailscale SSH: "/usr/sbin/tailscaled be-child ssh ...".
+            ((c.starts_with("sshd: ") || c.starts_with("sshd-session: ")) && c.contains('@')) || is_tailscale_ssh(&c)
         })
         .count()
+}
+
+fn is_tailscale_ssh(cmdline: &str) -> bool {
+    let mut w = cmdline.split_whitespace();
+    w.next().is_some_and(|b| b.ends_with("tailscaled")) && w.next() == Some("be-child") && w.next() == Some("ssh")
+}
+
+#[test]
+fn tailscale_ssh_counts_as_a_session() {
+    assert!(is_tailscale_ssh(
+        "/usr/sbin/tailscaled be-child ssh --login-shell=/bin/bash"
+    ));
+    assert!(!is_tailscale_ssh(
+        "/usr/sbin/tailscaled --state=/var/lib/tailscale/tailscaled.state"
+    ));
 }
 
 const VAULTCHECK_LAST: &str = "vaultcheck-last.json";
@@ -1483,6 +1504,7 @@ impl Core {
         // Done: power off to save the bank (only if nothing else is going on).
         let never = self.config().settings.idle_shutdown_min == 0;
         if done && idle && !never && crate::core::ssh_sessions() == 0 {
+            log_line(&self.paths.data_dir, &json!({"power_off": "vault check complete"}));
             if let Some(off) = self.power_off.lock().unwrap().as_ref() {
                 off();
             }

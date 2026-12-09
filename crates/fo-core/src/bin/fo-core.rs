@@ -129,6 +129,8 @@ fn main() {
         std::thread::sleep(Duration::from_secs(30));
         if g2.core.idle_shutdown_due() {
             eprintln!("fo-core: idle limit reached: powering off");
+            g2.core
+                .log_event(serde_json::json!({"power_off": "idle limit reached"}));
             if let Err(e) = g2.power_off() {
                 eprintln!("fo-core: power off: {e}");
             }
