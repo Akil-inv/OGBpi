@@ -559,14 +559,21 @@ systemd; the Pi's power button, idle shutdown, the overnight check finishing and
 ### Power profiles: when the rig sleeps and when it stays awake
 The rig has no "sleep": it is on or powered off, and a powered-off Pi can only be
 started by someone at it (power button or replugging). So the rules are about
-when it may power itself off. **No setting: the mirror decides.**
+when it may power itself off. **Field unless you switch it to test bed, and the
+switch only exists while the mirror is on.**
 
-| | **Field** (mirror off: the trip, the rig's own screen) | **Test bed** (mirror on: desk, remote testing) |
+| | **Field** (default; always with the mirror off) | **Test bed** (mirror on and "In field" switched off) |
 |---|---|---|
 | Idle shutdown | After `idle_shutdown_min` (15) with nothing going on | **Never** |
 | After the overnight vault check | Powers off | Stays on |
-| Starts / ends | Default | `sudo ogbpi-maint mirror on` / `mirror off`, a reboot, or flight mode on |
-| Shown | — | Amber alert "Profile: TEST BED (mirror on)"; Settings shows it |
+| Switch | "In field" chip next to the flight icon, shown only while the mirror is on; double tap (from the mirror too). `fo-ctl infield on/off` | Same chip reads "Test bed" (amber) |
+| Back to field | — | Chip back to "In field", mirror off (`sudo ogbpi-maint mirror off`), a reboot, or flight mode on (which also sets "In field" on) |
+| Shown | — | Amber "Test bed" chip and alert "Profile: TEST BED"; Settings shows it |
+
+The switch is saved (`infield.json`, missing = in field). It only takes effect
+with the mirror on, so turning the mirror off is always "back to natural
+behaviour". Closing the laptop does not turn the mirror off. No screen lock: the
+mirror needs its one-time code, and theft is an accepted risk.
 
 **Field: what keeps it awake** (the idle timer restarts while any is true): a
 backup, re-verify or queued card; the vault check running; a background program
@@ -580,8 +587,8 @@ in field only. **The mirror never can**, and it can't turn flight mode on: eithe
 would leave nobody able to reach the rig.
 
 **Guard rails:** the mirror is off after every reboot (`/run` is in RAM) and while
-flight mode is on, so the field rules return by themselves; in the field, flight
-mode is on, so the test bed can't stay on by mistake.
+flight mode is on, so the field rules return by themselves; flight mode on also
+sets "In field" on, so the test bed can't come back on a trip.
 
 **The screen app stays alive** on its own: systemd restarts it if it stops;
 fo-health restarts it if its heartbeat stops (3 times in 10 minutes, then the Rust

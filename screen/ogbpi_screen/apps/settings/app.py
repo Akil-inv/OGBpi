@@ -13,7 +13,7 @@ class App:
         s = st.get("settings") or {}
         kit.title(c, "SETTINGS", "View only", "Edit on the config page over SSH")
         prof = st.get("profile") or {}
-        prof_txt = "Test bed (mirror on)" if prof.get("name") == "testbed" else "Field"
+        prof_txt = "Test bed" if prof.get("name") == "testbed" else "Field"
         rows = [("Profile", prof_txt),
                 ("Users", ", ".join(st.get("users") or [])),
                 ("Vault reserve", f"{s.get('vault_reserve_gb', '?')} GB"),

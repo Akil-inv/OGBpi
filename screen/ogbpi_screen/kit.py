@@ -130,8 +130,11 @@ class Canvas:
 
 # --- shell chrome -----------------------------------------------------------------
 
-def top_bar(c, vault="", level="green", flight=False, alerts=0, zone="", time="", temp=None):
-    """Vault chip, temperature chip (only when warm), alerts, flight, zone and time."""
+def top_bar(c, vault="", level="green", flight=False, alerts=0, zone="", time="", temp=None,
+            infield=None):
+    """Vault chip, temperature chip (only when warm), alerts, In field, flight, zone and time.
+
+    `infield` is None when the switch isn't offered (mirror off), else True/False."""
     c.rect(0, 0, W, TOP, "bg")
     c.rect(8, 6, 136, 30, "surface", r=12)
     c.icon(16, 9, "vault", 18, fill=level if level != "none" else "muted")
@@ -156,6 +159,14 @@ def top_bar(c, vault="", level="green", flight=False, alerts=0, zone="", time=""
     c.icon(x - fw / 2, 9, "flight", 18, fill="amber" if flight else "muted", anchor="ma")
     c.tap(x - fw - 4, 0, x + 4, TOP, ("arm", "flight"))
     x -= fw + 8
+    # In field switch: only while the mirror is on; double-tap toggles.
+    if infield is not None:
+        label = "In field" if infield else "Test bed"
+        iw = c.width(label, 12, "Bold") + 16
+        c.rect(x - iw, 7, x, 29, "surface" if infield else "amber_bg", r=11)
+        c.text(x - iw / 2, 11, label, 12, "Bold", fill="text" if infield else "amber", anchor="ma")
+        c.tap(x - iw - 4, 0, x + 4, TOP, ("arm", "infield"))
+        x -= iw + 8
     if alerts:
         w = 46
         c.rect(x - w, 7, x, 29, "amber_bg", r=11)

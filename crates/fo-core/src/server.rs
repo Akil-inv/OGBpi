@@ -56,7 +56,7 @@ impl Gate {
         if caller != Caller::Other
             && matches!(
                 cmd,
-                "answer" | "set-owner" | "flight" | "activity" | "reverify" | "dismiss"
+                "answer" | "set-owner" | "flight" | "infield" | "activity" | "reverify" | "dismiss"
             )
         {
             self.core.touch();
@@ -115,6 +115,11 @@ impl Gate {
                 "off" => self.core.flight(false),
                 o => Err(format!("unknown flight mode {o}")),
             },
+            "infield" => match s("mode")?.as_str() {
+                "on" => self.core.infield(true),
+                "off" => self.core.infield(false),
+                o => Err(format!("unknown infield mode {o}")),
+            },
             "flight-restore" => Ok(self.core.flight_restore()),
             "activity" => Ok(json!({"ok": true})),
             "reverify" => self.core.reverify(req["dev"].as_str().unwrap_or("")),
@@ -147,7 +152,7 @@ pub fn allowed(c: Caller, cmd: &str) -> bool {
         "status" => true,
         "disk-added" | "disk-removed" => c == Caller::Root,
         "config-schema" => true,
-        "answer" | "set-owner" | "shutdown" | "flight" | "activity" | "reverify" | "dismiss" | "config-apply" => {
+        "answer" | "set-owner" | "shutdown" | "flight" | "infield" | "activity" | "reverify" | "dismiss" | "config-apply" => {
             matches!(c, Caller::Root | Caller::Screen)
         }
         // flight-restore (boot unit) and health-report (fo-health): root only.

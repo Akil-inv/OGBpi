@@ -475,6 +475,9 @@ class Shell:
                                  "From the mirror it would cut Wi-Fi")
                 return True
             self.result(self.gate.call("flight", mode="off" if on else "on"))
+        elif key == "infield":
+            on = bool((st.get("infield") or {}).get("on", True))
+            self.result(self.gate.call("infield", mode="off" if on else "on"))
         elif key == "power":
             if getattr(self, "remote_tap", False):
                 # Nobody may be near the rig to switch it back on.

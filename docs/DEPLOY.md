@@ -166,10 +166,12 @@ Also note: copy speed (System app), `vcgencmd get_throttled` after a full dump
 (expect `0x0`), CPU temperature.
 
 ## 4a. Leaving it on for remote testing
-Turn the mirror on (`sudo ogbpi-maint mirror on`): while it is on the rig is a
-**test bed** and never powers itself off (amber alert says so). Mirror off, a
-reboot or flight mode on: back to **field** rules (power off after 15 idle min).
-After a remote reboot, log in over SSH within 15 minutes and turn the mirror on again.
+Turn the mirror on (`sudo ogbpi-maint mirror on`). An **In field** chip appears
+next to the flight icon; double tap it to **Test bed** (amber): the rig then never
+powers itself off. Mirror off (`sudo ogbpi-maint mirror off`), a reboot or flight
+mode on: back to **field** rules (power off after 15 idle min). Closing the laptop
+does not turn the mirror off. After a remote reboot, log in over SSH within 15
+minutes and turn the mirror on again (the chip remembers Test bed).
 
 ## 4b. Simulated cards (no reader needed, works remotely)
 Copy some photos to the Pi (from the Mac), then run the five card scenarios on a

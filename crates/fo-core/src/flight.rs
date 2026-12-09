@@ -108,6 +108,25 @@ pub fn take_override(data_dir: &Path, boot_dirs: &[&Path]) -> bool {
     false
 }
 
+/// The "In field" switch (docs/DECISIONS.md, Power profiles), kept beside flight mode.
+/// ON = field rules (powers off when idle); OFF = test bed (never powers off by
+/// itself). Anything but a readable "off" means ON, so the trip is the default.
+pub const INFIELD_FILE: &str = "infield.json";
+
+pub fn infield_saved(data_dir: &Path) -> bool {
+    fs::read(data_dir.join(INFIELD_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
+        .map(|s| s.on)
+        .unwrap_or(true)
+}
+
+pub fn save_infield(data_dir: &Path, on: bool) -> io::Result<()> {
+    fs::create_dir_all(data_dir)?;
+    let data = serde_json::to_vec(&Saved { on }).map_err(io::Error::other)?;
+    fsutil::atomic_write(&data_dir.join(INFIELD_FILE), &data)
+}
+
 pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {
     fs::create_dir_all(data_dir)?;
     let data = serde_json::to_vec(&Saved { on }).map_err(io::Error::other)?;

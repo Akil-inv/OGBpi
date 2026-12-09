@@ -56,12 +56,19 @@ def shell(ctx, bg="bg"):
     c = Canvas(bg)
     vault, level = vault_chip(st)
     zone, now = ctx.clock()
+    inf = st.get("infield") or {}
     kit.top_bar(c, vault=vault, level=level, flight=bool((st.get("flight") or {}).get("on")),
-                alerts=alert_count(ctx), zone=zone, time=now, temp=temp_chip(st))
+                alerts=alert_count(ctx), zone=zone, time=now, temp=temp_chip(st),
+                infield=bool(inf.get("on", True)) if inf.get("offered") else None)
     if ctx.armed == "flight":
         on = bool((st.get("flight") or {}).get("on"))
         c.rect(150, 6, 330, 30, "amber", r=11)
         c.text(240, 11, f"Tap again: flight {'OFF' if on else 'ON'}", 11.5, "Bold", fill="dark", anchor="ma")
+    elif ctx.armed == "infield":
+        on = bool((st.get("infield") or {}).get("on", True))
+        c.rect(150, 6, 330, 30, "amber", r=11)
+        c.text(240, 11, "Tap again: TEST BED" if on else "Tap again: IN FIELD", 11.5, "Bold",
+               fill="dark", anchor="ma")
     return c
 
 

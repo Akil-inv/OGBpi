@@ -261,3 +261,22 @@ def test_power_off_refused_from_the_mirror(tmp_path):
     sh.tap(440, 290, remote=True)
     assert not any(c[0] == "shutdown" for c in gate.calls)
     assert sh.shutting is None
+
+
+def test_in_field_switch_only_with_the_mirror(tmp_path):
+    import copy
+    gate = FakeGate({"ok": True, "result": {"on": False}})
+    sh = make_shell(tmp_path, gate)
+    st = copy.deepcopy(fixtures.scenarios()["S01-home"])
+    sh.update(st)
+    sh.render()
+    assert not any(t[4] == ("arm", "infield") for t in sh.canvas.taps)
+    st["infield"] = {"on": True, "offered": True}
+    sh.update(st)
+    sh.render()
+    chip = next(t for t in sh.canvas.taps if t[4] == ("arm", "infield"))
+    fx = (chip[0] + chip[2]) / 2
+    sh.tap(fx, 15, remote=True)
+    sh.render()
+    sh.tap(fx, 15, remote=True)
+    assert ("infield", {"mode": "off"}) in gate.calls

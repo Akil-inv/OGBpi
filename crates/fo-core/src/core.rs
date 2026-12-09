@@ -115,11 +115,12 @@ impl Paths {
     }
 }
 
-/// Alerts about the power profile all start with this (kept in step with the mirror).
+/// Alerts about the power profile all start with this (kept in step with the switch).
 const PROFILE_ALERT: &str = "Profile: ";
 
-/// The power profile (docs/DECISIONS.md, Power profiles): **test bed while the
-/// mirror is on** (never powers off by itself), **field otherwise**.
+/// The power profile (docs/DECISIONS.md, Power profiles): **test bed** (never
+/// powers off by itself) only while the mirror is on and "In field" is switched
+/// off; **field** otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
     Field,
@@ -130,7 +131,7 @@ fn profile_alert(p: Profile, idle_zero: bool) -> Option<(&'static str, String)> 
     match p {
         Profile::Testbed => Some((
             "amber",
-            format!("{PROFILE_ALERT}TEST BED (mirror on): won't power off by itself"),
+            format!("{PROFILE_ALERT}TEST BED: won't power off by itself"),
         )),
         Profile::Field if idle_zero => Some((
             "amber",
@@ -855,20 +856,29 @@ impl Core {
 
     pub fn status(&self) -> Value {
         let mut v = Self::status_of(&self.st.lock().unwrap(), &self.config());
-        let p = if self.profile() == Profile::Testbed {
-            "testbed"
-        } else {
-            "field"
-        };
-        v["profile"] = json!({ "name": p });
+        self.add_profile(&mut v);
         v
     }
 
-    /// Test bed while the mirror is on (`<run>/mirror.json`, written by `ogbpi-maint
-    /// mirror on`, gone at reboot) and flight mode is off; field otherwise.
+    fn add_profile(&self, v: &mut Value) {
+        let p = self.profile();
+        v["profile"] = json!({ "name": if p == Profile::Testbed { "testbed" } else { "field" } });
+        let run = self.paths.status_file.parent().unwrap_or(Path::new("/"));
+        v["infield"] = json!({
+            "on": p == Profile::Field,
+            // The switch is offered only while the mirror is on and flight mode is off.
+            "offered": run.join("mirror.json").exists() && !flight::saved(&self.paths.data_dir),
+        });
+    }
+
+    /// Test bed only while the mirror is on (`<run>/mirror.json`, gone at reboot),
+    /// flight mode is off and the "In field" switch is off; field otherwise.
     pub fn profile(&self) -> Profile {
         let run = self.paths.status_file.parent().unwrap_or(Path::new("/"));
-        if run.join("mirror.json").exists() && !flight::saved(&self.paths.data_dir) {
+        if run.join("mirror.json").exists()
+            && !flight::saved(&self.paths.data_dir)
+            && !flight::infield_saved(&self.paths.data_dir)
+        {
             Profile::Testbed
         } else {
             Profile::Field
@@ -934,7 +944,7 @@ impl Core {
             }
         }
         let mut v = Self::status_of(st, &cfg);
-        v["profile"] = json!({"name": if prof == Profile::Testbed { "testbed" } else { "field" }});
+        self.add_profile(&mut v);
         let mut data = serde_json::to_vec_pretty(&v).unwrap_or_default();
         data.push(b'\n');
         let _ = fsutil::atomic_write(&self.paths.status_file, &data);
@@ -945,9 +955,23 @@ impl Core {
     // ---- flight mode --------------------------------------------------------------------
 
     /// Radios off (`on`) or on, saved for the next boot and confirmed by read-back.
+    /// Flight ON also turns "In field" on, so the test bed can't follow the rig on a trip.
     pub fn flight(&self, on: bool) -> Result<Value, String> {
         flight::save(&self.paths.data_dir, on).map_err(|e| format!("flight mode not saved: {e}"))?;
+        if on {
+            let _ = flight::save_infield(&self.paths.data_dir, true);
+        }
         Ok(self.flight_apply(on))
+    }
+
+    /// The "In field" switch: on = field rules, off = test bed. Saved; survives reboots.
+    pub fn infield(&self, on: bool) -> Result<Value, String> {
+        flight::save_infield(&self.paths.data_dir, on).map_err(|e| format!("In field not saved: {e}"))?;
+        log_line(&self.paths.data_dir, &json!({"infield": on}));
+        let mut st = self.st.lock().unwrap();
+        st.last_active = Some(Instant::now());
+        self.publish(&mut st, true);
+        Ok(json!({"on": on}))
     }
 
     /// Apply the saved setting (boot, core start). Unreadable: ON.
@@ -1001,7 +1025,7 @@ impl Core {
         log_line(&self.paths.data_dir, &v);
     }
 
-    /// True when the idle limit is reached (never in the test bed, i.e. while the mirror is on).
+    /// True when the idle limit is reached (never in the test bed, i.e. "In field" off).
     pub fn idle_shutdown_due(&self) -> bool {
         let cfg = self.config();
         if self.profile() == Profile::Testbed {

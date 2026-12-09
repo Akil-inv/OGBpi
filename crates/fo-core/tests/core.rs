@@ -580,7 +580,7 @@ fn amber_alerts_dismiss_red_stay() {
 }
 
 #[test]
-fn mirror_on_is_test_bed_mirror_off_is_field() {
+fn test_bed_needs_the_mirror_and_in_field_off() {
     let t = T::new();
     let profile_alert = |t: &T| {
         t.status()["alerts"]
@@ -590,28 +590,40 @@ fn mirror_on_is_test_bed_mirror_off_is_field() {
             .filter_map(|a| a["text"].as_str().map(String::from))
             .find(|a| a.starts_with("Profile: "))
     };
+    let name = |t: &T| t.status()["profile"]["name"].as_str().unwrap().to_string();
     let mirror = t.tmp.path().join("run/mirror.json");
     fs::create_dir_all(mirror.parent().unwrap()).unwrap();
-    // Field: idle shutdown applies, nothing shown.
     t.core
         .config_apply("users = [\"A\"]\n[settings]\nidle_shutdown_min = 5\n")
         .unwrap();
-    assert_eq!(t.status()["profile"]["name"], "field");
-    assert_eq!(profile_alert(&t), None);
-    // Mirror on (flight off): test bed, never powers off by itself, always shown.
     t.core.flight(false).unwrap();
+    // Default: field, nothing shown, switch not offered without the mirror.
+    assert_eq!(name(&t), "field");
+    assert_eq!(profile_alert(&t), None);
+    assert_eq!(t.status()["infield"]["offered"], false);
+    // In field off without the mirror: still field.
+    t.core.infield(false).unwrap();
+    assert_eq!(name(&t), "field");
+    // Mirror on: the switch is offered; with it off, test bed.
     fs::write(&mirror, r#"{"code":"123456","port":8090}"#).unwrap();
-    t.core.flight(false).unwrap(); // any call that publishes status
-    assert_eq!(t.status()["profile"]["name"], "testbed");
+    t.core.infield(false).unwrap();
+    assert_eq!(t.status()["infield"]["offered"], true);
+    assert_eq!(name(&t), "testbed");
     assert!(profile_alert(&t).unwrap().contains("TEST BED"));
     assert!(!t.core.idle_shutdown_due());
-    // Flight mode on: the mirror is off, so field again.
-    t.core.flight(true).unwrap();
-    assert_eq!(t.status()["profile"]["name"], "field");
-    // Mirror off: field, alert gone.
-    t.core.flight(false).unwrap();
-    fs::remove_file(&mirror).unwrap();
-    t.core.flight(false).unwrap();
-    assert_eq!(t.status()["profile"]["name"], "field");
+    // Switched back on: field, alert gone.
+    t.core.infield(true).unwrap();
+    assert_eq!(name(&t), "field");
     assert_eq!(profile_alert(&t), None);
+    // Flight on turns In field back on (and the mirror off): field.
+    t.core.infield(false).unwrap();
+    assert_eq!(name(&t), "testbed");
+    t.core.flight(true).unwrap();
+    t.core.flight(false).unwrap();
+    assert_eq!(name(&t), "field");
+    // Mirror off: field whatever the switch says.
+    t.core.infield(false).unwrap();
+    fs::remove_file(&mirror).unwrap();
+    t.core.infield(false).unwrap();
+    assert_eq!(name(&t), "field");
 }
