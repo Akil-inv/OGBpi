@@ -37,8 +37,8 @@ pub fn probe(dev: &Path) -> io::Result<Probe> {
     let get = |k: &str| {
         text.lines()
             .find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
-            .unwrap_or("")
-            .to_string()
+            .map(unescape)
+            .unwrap_or_default()
     };
     let fs_type = get("TYPE");
     if fs_type.is_empty() {
@@ -51,6 +51,29 @@ pub fn probe(dev: &Path) -> io::Result<Probe> {
         label: get("LABEL"),
         size: size_bytes(dev)?,
     })
+}
+
+/// `blkid -o export` escapes spaces and other characters with a backslash
+/// (`NIKON\ D750`): drop the backslashes.
+fn unescape(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    let mut esc = false;
+    for ch in v.chars() {
+        if ch == '\\' && !esc {
+            esc = true;
+            continue;
+        }
+        esc = false;
+        out.push(ch);
+    }
+    out
+}
+
+#[test]
+fn blkid_labels_are_unescaped() {
+    assert_eq!(unescape("NIKON\\ D750"), "NIKON D750");
+    assert_eq!(unescape("a\\\\b"), "a\\b");
+    assert_eq!(unescape("Z_8"), "Z_8");
 }
 
 /// Partition size in bytes from sysfs.

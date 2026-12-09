@@ -227,18 +227,33 @@ def owner_picker(ctx, c, session, y0=50):
     users = st.get("users") or []
     c.text(RX0 + 12, y0, "Whose photos?", 12, "SemiBold", fill="muted")
     thumbs = ctx.session_thumbs(session, 3) if session else []
+    tw = (RX1 - RX0 - 16 - 2 * 6) // 3
     for i, im in enumerate(thumbs):
-        c.paste(im, RX0 + 8 + i * 56, y0 + 20, 50, 34, r=6)
+        c.paste(im, RX0 + 8 + i * (tw + 6), y0 + 20, tw, 34, r=6)
     owner = ctx.owner_of(session)
     y = y0 + 62 if thumbs else y0 + 22
-    for name in users[:3]:
+    # Up to 2 users: full-width rows. More: two columns, rows shrink to fit above the nav.
+    users = users[:6]
+    cols = 1 if len(users) <= 2 else 2
+    rows = (len(users) + cols - 1) // cols
+    gap = 6
+    room = kit.NAV_Y0 - 6 - y
+    h = min(40, (room - gap * (rows - 1)) // max(rows, 1))
+    w = (RX1 - RX0 - 12 - gap * (cols - 1)) / cols
+    size = 14 if cols == 1 else 12
+    for i, name in enumerate(users):
+        x0 = RX0 + 6 + (i % cols) * (w + gap)
+        ry = y + (i // cols) * (h + gap)
         sel = name == owner
-        c.rect(RX0 + 6, y, RX1 - 6, y + 40, "blue" if sel else "surface2", r=12, outline=None if sel else "line")
-        c.icon(RX0 + 18, y + 9, "check" if sel else "person", 20)
-        c.text(RX0 + 44, y + 11, name, 14, "SemiBold", max_w=RX1 - RX0 - 56)
+        c.rect(x0, ry, x0 + w, ry + h, "blue" if sel else "surface2", r=10, outline=None if sel else "line")
+        if cols == 1:
+            c.icon(x0 + 12, ry + (h - 20) / 2, "check" if sel else "person", 20)
+            c.text(x0 + 38, ry + (h - 17) / 2, name, size, "SemiBold", max_w=w - 46)
+        else:
+            c.text(x0 + w / 2, ry + (h - 15) / 2, name, size, "SemiBold", max_w=w - 10, anchor="ma")
         if session:
-            c.tap(RX0 + 6, y, RX1 - 6, y + 40, ("owner", session, name))
-        y += 46
+            c.tap(x0, ry, x0 + w, ry + h, ("owner", session, name))
+    y += rows * (h + gap)
     return y
 
 
