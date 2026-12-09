@@ -85,8 +85,8 @@ impl Config {
         if !(1..=500).contains(&s.vault_reserve_gb) {
             return Err("vault_reserve_gb must be 1–500".into());
         }
-        if !(5..=240).contains(&s.idle_shutdown_min) {
-            return Err("idle_shutdown_min must be 5–240".into());
+        if s.idle_shutdown_min != 0 && !(5..=240).contains(&s.idle_shutdown_min) {
+            return Err("idle_shutdown_min must be 5–240, or 0 for never (desk use)".into());
         }
         parse_window(&s.vault_check_window).ok_or("vault_check_window must look like 02:00-04:00")?;
         Ok(())

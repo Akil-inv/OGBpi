@@ -1471,7 +1471,8 @@ impl Core {
         let idle = st.run.is_none() && st.queue.is_empty();
         drop(st);
         // Done: power off to save the bank (only if nothing else is going on).
-        if done && idle && crate::core::ssh_sessions() == 0 {
+        let never = self.config().settings.idle_shutdown_min == 0;
+        if done && idle && !never && crate::core::ssh_sessions() == 0 {
             if let Some(off) = self.power_off.lock().unwrap().as_ref() {
                 off();
             }
@@ -1490,8 +1491,8 @@ impl Core {
                  "help": "Disks at least this big are suggested as the vault", "current": c.settings.vault_min_size_gb},
                 {"key": "vault_reserve_gb", "type": "int", "min": 1, "max": 500, "unit": "GB",
                  "help": "Space on the vault never written into", "current": c.settings.vault_reserve_gb},
-                {"key": "idle_shutdown_min", "type": "int", "min": 5, "max": 240, "unit": "min",
-                 "help": "Power off after this long idle", "current": c.settings.idle_shutdown_min},
+                {"key": "idle_shutdown_min", "type": "int", "min": 0, "max": 240, "unit": "min",
+                 "help": "Power off after this long idle; 0 = never (desk use, also no power-off after the vault check)", "current": c.settings.idle_shutdown_min},
                 {"key": "vault_check_window", "type": "window", "pattern": "HH:MM-HH:MM",
                  "help": "When the overnight vault check runs", "current": c.settings.vault_check_window},
             ],

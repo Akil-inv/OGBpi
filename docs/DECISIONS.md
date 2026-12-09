@@ -563,6 +563,8 @@ systemd; the Pi's power button, idle shutdown, the overnight check finishing and
   check, any background process (shot checks, thumbnails, publishing), an open
   SSH session or the config page. The timer restarts when any of them ends.
 - A touch on the screen also restarts the timer, so review is never cut off.
+- **0 = never** (desk use, e.g. remote testing over Tailscale): no idle shutdown and
+  no power-off after the overnight vault check. Set it back before the trip.
 
 ### Vault layout
 ```
@@ -674,6 +676,8 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
 ### Network and security
 - SSH key-only; password login off.
 - Firewall: all inbound blocked except SSH (the P1 web page adds its port later).
+  It replaces only its own nftables table, so Tailscale's rules survive; UDP 41641
+  is open for Tailscale direct connections.
 - **Screen mirror** opens its own port only while it is on (see §12):
   `sudo ogbpi-maint mirror on [port]` (default 8090) writes `/run/ogbpi/mirror.json`
   with a 6-digit one-time code, adds the port to the firewall set `mirror_ports` and
