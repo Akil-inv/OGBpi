@@ -107,6 +107,7 @@ Expect your hostname, your time zone, and the file path (your key is installed).
 | Not in the router list either | Wi-Fi details were wrong: reflash (step 5) and retype them; or plug the Pi into the router with an Ethernet cable. |
 | `Permission denied (publickey)` | The key didn't go in. Reflash and paste the key again in Remote access. |
 | "REMOTE HOST IDENTIFICATION HAS CHANGED" (after a reflash) | `ssh-keygen -R ogbpi.local`, then ssh again. |
+| Flight mode is on and no Ethernet cable | Card into the Mac → open the **bootfs** disk → create an empty file named `flight-off` (Terminal: `touch /Volumes/bootfs/flight-off`) → eject → card back in the Pi → start. Wi-Fi comes back. |
 | Green LED never flickers | Card not seated, or a bad flash: reflash, try another card. |
 
 ## 2. Install

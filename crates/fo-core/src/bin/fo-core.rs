@@ -33,6 +33,10 @@ fn main() {
 
     // Early boot, before networking: radios never flash on.
     if args.iter().any(|a| a == "--flight-restore") {
+        let boots: Vec<&std::path::Path> = flight::BOOT_DIRS.iter().map(std::path::Path::new).collect();
+        if flight::take_override(&data, &boots) {
+            eprintln!("fo-core: flight-off file found on the boot partition: flight mode saved OFF");
+        }
         let on = flight::saved(&data);
         let r = flight::apply(std::path::Path::new(flight::SYSFS), on);
         println!("{}", serde_json::to_string(&r).unwrap_or_default());

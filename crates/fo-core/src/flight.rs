@@ -88,6 +88,26 @@ pub fn saved(data_dir: &Path) -> bool {
         .unwrap_or(true)
 }
 
+/// The owner's way back in without a cable: an empty file named `flight-off` on
+/// the boot card's FAT partition (writable from any Mac) saves flight mode OFF.
+/// The file is removed once used; if the partition is read-only it stays and
+/// keeps flight mode off at each start until it is deleted.
+pub const OVERRIDE_FILE: &str = "flight-off";
+pub const BOOT_DIRS: [&str; 2] = ["/boot/firmware", "/boot"];
+
+/// Returns true if an override file was found (and flight mode saved OFF).
+pub fn take_override(data_dir: &Path, boot_dirs: &[&Path]) -> bool {
+    for d in boot_dirs {
+        let f = d.join(OVERRIDE_FILE);
+        if f.exists() {
+            let _ = save(data_dir, false);
+            let _ = fs::remove_file(&f);
+            return true;
+        }
+    }
+    false
+}
+
 pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {
     fs::create_dir_all(data_dir)?;
     let data = serde_json::to_vec(&Saved { on }).map_err(io::Error::other)?;
@@ -97,6 +117,21 @@ pub fn save(data_dir: &Path, on: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn override_file_turns_flight_off_once() {
+        let d = std::env::temp_dir().join(format!("fo-flight-ovr-{}", std::process::id()));
+        let (data, boot) = (d.join("data"), d.join("boot"));
+        fs::create_dir_all(&boot).unwrap();
+        save(&data, true).unwrap();
+        assert!(!take_override(&data, &[&boot]));
+        assert!(saved(&data));
+        fs::write(boot.join(OVERRIDE_FILE), b"").unwrap();
+        assert!(take_override(&data, &[&boot]));
+        assert!(!saved(&data));
+        assert!(!boot.join(OVERRIDE_FILE).exists());
+        let _ = fs::remove_dir_all(&d);
+    }
 
     fn radio(sys: &Path, n: &str, kind: &str, soft: &str) {
         let r = sys.join(n);

@@ -503,6 +503,11 @@ Nothing is copied unless a vault copy turns out to be damaged.
   so a fresh rig has its radios on for setup). A radio whose driver loads late is
   caught by a udev rule that applies the saved setting at once.
 - In flight mode the phone page and SSH over Wi-Fi are unavailable.
+- **Not from the mirror:** the mirror cannot turn flight mode ON (it would cut
+  itself and Wi-Fi SSH); only the rig's own screen or `fo-ctl` can.
+- **Way back in without a cable:** an empty file named `flight-off` on the boot
+  card's FAT partition (put the card in a Mac) saves flight mode OFF at the next
+  start; the file is then removed.
 
 ### Shutdown
 **One clean sequence for every route** (screen button, Pi power button,
