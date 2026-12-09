@@ -115,6 +115,8 @@ impl Paths {
     }
 }
 
+const IDLE_OFF_ALERT: &str = "Idle shutdown is off (desk mode): set it back before the trip";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Alert {
     pub id: u64,
@@ -875,7 +877,15 @@ impl Core {
             }
         }
         st.last_status_write = Some(t);
-        let v = Self::status_of(st, &self.config());
+        let cfg = self.config();
+        // Desk mode reminder: idle shutdown off must not be forgotten before a trip.
+        let has = st.alerts.iter().any(|a| a.text.starts_with(IDLE_OFF_ALERT));
+        if cfg.settings.idle_shutdown_min == 0 && !has {
+            Self::alert(st, "amber", IDLE_OFF_ALERT);
+        } else if cfg.settings.idle_shutdown_min != 0 && has {
+            st.alerts.retain(|a| !a.text.starts_with(IDLE_OFF_ALERT));
+        }
+        let v = Self::status_of(st, &cfg);
         let mut data = serde_json::to_vec_pretty(&v).unwrap_or_default();
         data.push(b'\n');
         let _ = fsutil::atomic_write(&self.paths.status_file, &data);

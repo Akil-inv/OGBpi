@@ -476,6 +476,11 @@ class Shell:
                 return True
             self.result(self.gate.call("flight", mode="off" if on else "on"))
         elif key == "power":
+            if getattr(self, "remote_tap", False):
+                # Nobody may be near the rig to switch it back on.
+                self.local_alert("Shut down only from the rig's screen", "amber",
+                                 "Over SSH: sudo fo-ctl shutdown")
+                return True
             r = self.gate.call("shutdown", force=True)
             if r.get("ok"):
                 self.shutting = r.get("result") or {}

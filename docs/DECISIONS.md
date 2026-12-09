@@ -565,6 +565,9 @@ systemd; the Pi's power button, idle shutdown, the overnight check finishing and
 - A touch on the screen also restarts the timer, so review is never cut off.
 - **0 = never** (desk use, e.g. remote testing over Tailscale): no idle shutdown and
   no power-off after the overnight vault check. Set it back before the trip.
+  While it is 0 an amber alert says so.
+- **The mirror cannot shut the rig down** (nobody may be near it to switch it back
+  on); only the rig's own screen or `fo-ctl shutdown` over SSH.
 
 ### Vault layout
 ```

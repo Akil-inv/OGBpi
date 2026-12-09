@@ -249,3 +249,15 @@ def test_flight_on_refused_from_the_mirror(tmp_path):
     sh.render()
     sh.tap(fx, 15, remote=True)
     assert not any(c[0] == "flight" for c in gate.calls)
+
+
+def test_power_off_refused_from_the_mirror(tmp_path):
+    gate = FakeGate({"ok": True, "result": {"vault_closed": True}})
+    sh = make_shell(tmp_path, gate)
+    sh.update(fixtures.scenarios()["S01-home"])
+    sh.render()
+    sh.tap(440, 290, remote=True)
+    sh.render()
+    sh.tap(440, 290, remote=True)
+    assert not any(c[0] == "shutdown" for c in gate.calls)
+    assert sh.shutting is None

@@ -578,3 +578,28 @@ fn amber_alerts_dismiss_red_stay() {
     let id = t.status()["alerts"][0]["id"].as_u64().unwrap();
     assert!(t.core.dismiss(id).is_err());
 }
+
+#[test]
+fn idle_shutdown_off_shows_a_desk_mode_alert() {
+    let t = T::new();
+    let has = |t: &T| {
+        t.status()["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["text"].as_str().unwrap().starts_with("Idle shutdown is off"))
+    };
+    t.core
+        .config_apply("users = [\"A\"]\n[settings]\nidle_shutdown_min = 0\n")
+        .unwrap();
+    assert!(has(&t));
+    assert!(!t.core.idle_shutdown_due());
+    assert!(t
+        .core
+        .config_apply("users = [\"A\"]\n[settings]\nidle_shutdown_min = 3\n")
+        .is_err());
+    t.core
+        .config_apply("users = [\"A\"]\n[settings]\nidle_shutdown_min = 15\n")
+        .unwrap();
+    assert!(!has(&t));
+}
