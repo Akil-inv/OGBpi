@@ -55,3 +55,10 @@ The monitoring layer (MONITORING.md) is the instrument that answers these.
 Keep the software hardware-agnostic: hardware specifics stay behind the core's
 disk and system-info layers, so moving from Pi 5 + USB parts to CM5 + carrier
 board changes those layers, not the backup logic.
+
+## Parked ideas
+
+- Merge with the GPS logger: one device that backs up cards, logs the GPS track
+  for geotagging, and reads outside temperature (the logger's sensor). Later.
+- Outside temperature sensor on the rig: nice to have, not essential. Chip
+  temperature minus outside temperature would measure the case's cooling.
