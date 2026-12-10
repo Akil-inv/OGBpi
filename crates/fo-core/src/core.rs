@@ -140,7 +140,8 @@ pub enum Profile {
 
 fn profile_alert(p: Profile, idle_zero: bool) -> Option<(&'static str, String)> {
     match p {
-        Profile::Testbed => Some(("amber", format!("{PROFILE_ALERT}TEST BED: won't power off by itself"))),
+        // Test bed: the amber chip in the top bar says it; an alert that can't be dismissed was clutter.
+        Profile::Testbed => None,
         Profile::Field if idle_zero => Some((
             "amber",
             format!("{PROFILE_ALERT}idle_shutdown_min 0 is no longer used: 15 applies"),

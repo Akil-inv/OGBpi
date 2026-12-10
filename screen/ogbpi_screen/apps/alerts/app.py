@@ -51,13 +51,13 @@ class App:
             c.text(20, 282, "Alerts never change green / red", 10.5, fill="muted")
         cur = items[self.sel] if items else None
         can = cur and cur.get("level") == "amber" and cur["kind"] in ("core", "local") and not cur.get("pinned")
-        kit.button(c, 50, 92, "check", "Dismiss", fill="surface2", fg="text" if can else "muted",
-                   action=("app", "dismiss") if can else None)
+        if can:  # no greyed-out button: it looks like one that doesn't work
+            kit.button(c, 50, 92, "check", "Dismiss", action=("app", "dismiss"))
         if len(items) > 1:
             kit.button(c, 98, 140, "next", "Next", action=("app", "next"))
         if cur and not can:
-            c.text(RX0 + 12, 150, "Stays until", 10, fill="muted")
-            c.text(RX0 + 12, 164, "the cause is fixed", 10, fill="muted")
+            c.text(RX0 + 12, 58, "Stays until", 11, fill="muted")
+            c.text(RX0 + 12, 74, "the cause is fixed", 11, fill="muted")
 
     def tap(self, a):
         items = self.items()
