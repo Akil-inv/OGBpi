@@ -573,7 +573,8 @@ switch only exists while the mirror is on.**
 The switch is saved (`infield.json`, missing = in field). It only takes effect
 with the mirror on, so turning the mirror off is always "back to natural
 behaviour". Closing the laptop does not turn the mirror off. No screen lock: the
-mirror needs its one-time code, and theft is an accepted risk.
+mirror is reachable only from Tailscale devices and paired home devices, and theft
+is an accepted risk.
 
 **Field: what keeps it awake** (the idle timer restarts while any is true): a
 backup, re-verify or queued card; the vault check running; a background program
@@ -717,8 +718,12 @@ Items marked **(device)** can only be confirmed on the owner's Pi.
 - **Screen mirror** opens its own port only while it is on (see §12):
   `sudo ogbpi-maint mirror on [port]` (default 8090) writes `/run/ogbpi/mirror.json`
   with a 6-digit one-time code, adds the port to the firewall set `mirror_ports` and
-  prints the link. The code works once (it becomes a cookie); `mirror off` or a
-  reboot closes it. Never while flight mode is on.
+  prints the link. **Devices on the owner's Tailscale network need no code**
+  (Tailscale already authenticated them). Any other device (home Wi-Fi) enters the
+  code once; it becomes a long-lived cookie and the device is **remembered** across
+  mirror off/on and reboots (hashes in `/var/lib/ogbpi/screen/mirror-paired.json`;
+  `ogbpi-maint mirror forget` clears them). `mirror off` or a reboot closes the
+  port. Never while flight mode is on.
 - **Config page**: localhost:8080 only, reached through an SSH tunnel; the SSH key is
   the login. It sends the edited file to the core (`config-apply`), which checks it.
 - **Bluetooth off** (service disabled). Turned on only if a later feature needs it.

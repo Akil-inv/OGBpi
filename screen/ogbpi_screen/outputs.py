@@ -6,14 +6,20 @@
    network, taking taps. Off by default; `ogbpi-maint mirror on` (SSH, root)
    writes /run/ogbpi/mirror.json with a one-time code and opens the port. Off
    again at every reboot (/run is RAM) and while flight mode is on.
+   Access: devices on the owner's Tailscale network need no code (Tailscale has
+   already authenticated them); any other device enters the code once and is then
+   remembered (a long-lived cookie, its hash kept in `paired_file`) across mirror
+   off/on and reboots. `ogbpi-maint mirror forget` clears the remembered devices.
 
 Framebuffers are found by size: one that is 480x320 (or 320x480) is the small
 screen, any other is HDMI. Both can be named instead (`--fb`, `--hdmi`).
 """
 
 import glob
+import hashlib
 import html
 import http.cookies
+import ipaddress
 import io
 import json
 import os
@@ -66,6 +72,18 @@ class Framebuffer:
         self.i = fb_info(dev)
         self.rotate = rotate
         self.f = open(dev, "r+b", buffering=0)
+
+    def pair(self, token_hash):
+        """Remember a device (kept across mirror off/on and reboots)."""
+        self.tokens.add(token_hash)
+        if self.paired_file:
+            tmp = self.paired_file + ".tmp"
+            try:
+                with open(tmp, "w") as f:
+                    json.dump(sorted(self.tokens), f)
+                os.replace(tmp, self.paired_file)
+            except OSError:
+                pass
 
     def show(self, frame_1x, frame_2x=None):
         i = self.i
@@ -130,13 +148,39 @@ loop();
 </script></body></html>"""
 
 
+# Tailscale's address ranges: only devices signed in to the owner's tailnet use them.
+TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+COOKIE_AGE = 10 * 365 * 24 * 3600
+
+
+def is_tailnet(addr):
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    return any(ip in n for n in TAILNET if ip.version == n.version)
+
+
+def _h(tok):
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
 class Mirror:
     """HTTP server for the mirror page. Taps go to `taps` (a queue of (x, y))."""
 
-    def __init__(self, port, code, host="0.0.0.0"):
+    def __init__(self, port, code, host="0.0.0.0", paired_file=None, trust=is_tailnet):
         self.code = code
         self.code_used = False
-        self.tokens = set()
+        self.paired_file = paired_file
+        self.tokens = set()  # sha256 of each paired device's cookie
+        if paired_file:
+            try:
+                with open(paired_file) as f:
+                    self.tokens = set(x for x in json.load(f) if isinstance(x, str))
+            except (OSError, ValueError, TypeError):
+                pass
         self.taps = queue.Queue()
         self.cond = threading.Condition()
         self.seq = 0
@@ -148,8 +192,10 @@ class Mirror:
                 pass
 
             def allowed(self):
+                if trust(self.client_address[0]):
+                    return True
                 c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
-                return "ogbpi" in c and c["ogbpi"].value in mirror.tokens
+                return "ogbpi" in c and _h(c["ogbpi"].value) in mirror.tokens
 
             def deny(self):
                 self.send_response(403)
@@ -161,13 +207,19 @@ class Mirror:
             def do_GET(self):
                 path, _, q = self.path.partition("?")
                 params = dict(p.split("=", 1) for p in q.split("&") if "=" in p)
+                if path == "/" and params.get("code") and self.allowed():
+                    self.send_response(303)  # already allowed: drop the code from the address
+                    self.send_header("Location", "/")
+                    self.end_headers()
+                    return
                 if path == "/" and params.get("code"):
                     if not mirror.code_used and secrets.compare_digest(params["code"], mirror.code):
                         mirror.code_used = True
                         tok = secrets.token_urlsafe(24)
-                        mirror.tokens.add(tok)
+                        mirror.pair(_h(tok))
                         self.send_response(303)
-                        self.send_header("Set-Cookie", f"ogbpi={tok}; HttpOnly; SameSite=Strict; Path=/")
+                        self.send_header("Set-Cookie", f"ogbpi={tok}; HttpOnly; SameSite=Strict; Path=/; "
+                                                       f"Max-Age={COOKIE_AGE}")
                         self.send_header("Location", "/")
                         self.end_headers()
                         return
@@ -219,6 +271,18 @@ class Mirror:
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
+
+    def pair(self, token_hash):
+        """Remember a device (kept across mirror off/on and reboots)."""
+        self.tokens.add(token_hash)
+        if self.paired_file:
+            tmp = self.paired_file + ".tmp"
+            try:
+                with open(tmp, "w") as f:
+                    json.dump(sorted(self.tokens), f)
+                os.replace(tmp, self.paired_file)
+            except OSError:
+                pass
 
     def show(self, frame_1x, frame_2x=None):
         buf = io.BytesIO()

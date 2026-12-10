@@ -185,7 +185,8 @@ def main(argv=None):
                     log("mirror off")
                 if want:
                     try:
-                        mirror = outputs.Mirror(int(want["port"]), want["code"])
+                        mirror = outputs.Mirror(int(want["port"]), want["code"],
+                                                paired_file=os.path.join(screen_data, "mirror-paired.json"))
                         outs.append(mirror)
                         log("mirror on, port", want["port"])
                     except OSError as e:

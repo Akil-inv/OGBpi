@@ -216,7 +216,7 @@ def test_raw_preview_is_found(tmp_path):
 
 
 def test_mirror_needs_the_one_time_code():
-    m = outputs.Mirror(0, "123456", host="127.0.0.1")
+    m = outputs.Mirror(0, "123456", host="127.0.0.1", trust=lambda a: False)
     port = m.server.server_address[1]
     try:
         base = f"http://127.0.0.1:{port}"
@@ -280,3 +280,30 @@ def test_in_field_switch_only_with_the_mirror(tmp_path):
     sh.render()
     sh.tap(fx, 15, remote=True)
     assert ("infield", {"mode": "off"}) in gate.calls
+
+
+def test_mirror_tailnet_needs_no_code_and_paired_devices_are_remembered(tmp_path):
+    assert outputs.is_tailnet("100.95.196.57") and outputs.is_tailnet("::ffff:100.101.1.2")
+    assert not outputs.is_tailnet("192.168.68.105") and not outputs.is_tailnet("127.0.0.1")
+    # Tailscale device: straight in.
+    m = outputs.Mirror(0, "111111", host="127.0.0.1", trust=lambda a: True)
+    try:
+        assert urllib.request.urlopen(f"http://127.0.0.1:{m.server.server_address[1]}/").status == 200
+    finally:
+        m.stop()
+    # Home Wi-Fi device: code once, then remembered by a new mirror with a new code.
+    paired = str(tmp_path / "paired.json")
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+    m = outputs.Mirror(0, "222222", host="127.0.0.1", paired_file=paired, trust=lambda a: False)
+    try:
+        assert opener.open(f"http://127.0.0.1:{m.server.server_address[1]}/?code=222222").status == 200
+    finally:
+        m.stop()
+    m = outputs.Mirror(0, "333333", host="127.0.0.1", paired_file=paired, trust=lambda a: False)
+    try:
+        base = f"http://127.0.0.1:{m.server.server_address[1]}"
+        assert opener.open(base + "/").status == 200
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(base + "/")  # a new device still needs the code
+    finally:
+        m.stop()

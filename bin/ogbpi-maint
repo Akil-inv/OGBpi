@@ -3,6 +3,7 @@
 #
 #   ogbpi-maint mirror on [port]   show the screen in a tablet/phone browser (prints a one-time link)
 #   ogbpi-maint mirror off
+#   ogbpi-maint mirror forget      forget every device that entered a code (Tailscale devices need none)
 #   ogbpi-maint on                 maintenance mode: OS writable (for updates), then reboot
 #   ogbpi-maint off                field mode: OS read-only (overlay), then reboot
 #   ogbpi-maint status
@@ -30,12 +31,14 @@ mirror_on() {
   chgrp ogbpi-ui "$MIRROR.tmp"
   mv "$MIRROR.tmp" "$MIRROR"
   nft add element inet ogbpi mirror_ports "{ $port }" 2>/dev/null || true
-  echo "Mirror on (until reboot, or 'ogbpi-maint mirror off'). Open once, on the tablet:"
+  echo "Mirror on (until reboot, or 'ogbpi-maint mirror off')."
+  echo "Tailscale devices: just open http://<rig's Tailscale IP>:$port/ (no code)."
+  echo "Other devices (home Wi-Fi), once; they are remembered after that:"
   for ip in $(hostname -I); do
     case "$ip" in *:*) continue ;; esac
     echo "  http://$ip:$port/?code=$code"
   done
-  echo "The code works once; run this again for another device."
+  echo "The code works once; run this again for another new device."
 }
 
 mirror_off() {
@@ -58,7 +61,8 @@ case "${1:-status}" in
     case "${2:-}" in
       on) mirror_on "${3:-}" ;;
       off) mirror_off ;;
-      *) echo "usage: ogbpi-maint mirror on [port] | off" >&2; exit 2 ;;
+      forget) rm -f /var/lib/ogbpi/screen/mirror-paired.json; echo "Remembered devices forgotten (applies at the next mirror on)." ;;
+      *) echo "usage: ogbpi-maint mirror on [port] | off | forget" >&2; exit 2 ;;
     esac ;;
   on) need_root; overlay 1; echo "Maintenance mode: the OS will be writable after reboot." ;;
   off) need_root; overlay 0; echo "Field mode: the OS will be read-only after reboot." ;;
