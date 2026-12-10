@@ -161,6 +161,9 @@ pub struct Alert {
     /// Set for findings: the alert follows the finding of that key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Shown while its state lasts (Test bed, clock not set): can't be dismissed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -365,6 +368,15 @@ impl Core {
         self.cfg.lock().unwrap().clone()
     }
 
+    fn pin_last(st: &mut State, detail: &str) {
+        if let Some(a) = st.alerts.last_mut() {
+            a.pinned = true;
+            if !detail.is_empty() {
+                a.detail = detail.into();
+            }
+        }
+    }
+
     fn alert(st: &mut State, level: &'static str, text: impl Into<String>) {
         st.next_alert += 1;
         let id = st.next_alert;
@@ -375,6 +387,7 @@ impl Core {
             at: now(),
             detail: String::new(),
             key: None,
+            pinned: false,
         });
         if st.alerts.len() > 50 {
             st.alerts.remove(0);
@@ -992,6 +1005,7 @@ impl Core {
             st.alerts.retain(|a| !a.text.starts_with(PROFILE_ALERT));
             if let Some((level, text)) = want {
                 Self::alert(st, level, text);
+                Self::pin_last(st, "Clears when In field is turned on");
             }
         }
         let mut v = Self::status_of(st, &cfg);
@@ -1587,6 +1601,9 @@ impl Core {
         if a.level == "red" {
             return Err("red alerts can't be dismissed".into());
         }
+        if a.pinned {
+            return Err("shown while its cause lasts".into());
+        }
         if let Some(k) = a.key.clone() {
             st.dismissed_findings.insert(k);
         }
@@ -1611,6 +1628,7 @@ impl Core {
                 "amber",
                 format!("{CLOCK_ALERT}: the RTC battery is missing or flat. Times are wrong until Wi-Fi sets them"),
             );
+            Self::pin_last(&mut st, "");
         } else if !lost && shown {
             st.alerts.retain(|a| !a.text.starts_with(CLOCK_ALERT));
         }

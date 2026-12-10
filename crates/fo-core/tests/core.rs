@@ -611,6 +611,16 @@ fn test_bed_needs_the_mirror_and_in_field_off() {
     assert_eq!(name(&t), "testbed");
     assert!(profile_alert(&t).unwrap().contains("TEST BED"));
     assert!(!t.core.idle_shutdown_due());
+    // Pinned: Dismiss is refused (it would only come straight back).
+    let a = t.status()["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["text"].as_str().unwrap().starts_with("Profile: "))
+        .cloned()
+        .unwrap();
+    assert_eq!(a["pinned"], true);
+    assert!(t.core.dismiss(a["id"].as_u64().unwrap()).is_err());
     // Switched back on: field, alert gone.
     t.core.infield(true).unwrap();
     assert_eq!(name(&t), "field");

@@ -1,6 +1,7 @@
 """Alerts (S14): warnings with what to do. Alerts never change green / red.
 
-Amber alerts can be dismissed; red ones stay until their cause is gone. Failed
+Amber alerts can be dismissed; red and pinned ones (Test bed, clock not set) stay
+until their cause is gone. Failed
 files are not alerts: they stay on the card's recon list until copied.
 """
 
@@ -49,13 +50,13 @@ class App:
         else:
             c.text(20, 282, "Alerts never change green / red", 10.5, fill="muted")
         cur = items[self.sel] if items else None
-        can = cur and cur.get("level") == "amber" and cur["kind"] in ("core", "local")
+        can = cur and cur.get("level") == "amber" and cur["kind"] in ("core", "local") and not cur.get("pinned")
         kit.button(c, 50, 92, "check", "Dismiss", fill="surface2", fg="text" if can else "muted",
                    action=("app", "dismiss") if can else None)
         if len(items) > 1:
             kit.button(c, 98, 140, "next", "Next", action=("app", "next"))
         if cur and not can:
-            c.text(RX0 + 12, 150, "Red alerts stay until", 10, fill="muted")
+            c.text(RX0 + 12, 150, "Stays until", 10, fill="muted")
             c.text(RX0 + 12, 164, "the cause is fixed", 10, fill="muted")
 
     def tap(self, a):
