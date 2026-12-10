@@ -31,3 +31,28 @@ Check every row against the enclosure **before printing or cutting**.
 | Card reader for every card type used on the trip | Check |
 
 Optional: panel-mount USB-C for charging, powered USB hub (only if the NVMe power test fails), dry bag.
+
+## Cooling (this build)
+
+- The rig's load is light: it waits on the card and the vault; checksums use a
+  fraction of one core at USB speeds. A hot Pi 5 slows down (80 °C, 85 °C), it does
+  not fail; the rig warns at 75 °C and records any slow-down in the run result.
+- A passive heatsink is likely enough **if the box lets the heat out** (vents, or a
+  case that is itself the heatsink). Decide by measuring, worst case first (no
+  cooler), then in the closed case:
+  `while :; do vcgencmd measure_temp; vcgencmd get_throttled; sleep 10; done`
+  during `sudo ogbpi-simcard`. Under ~70 °C: passive is fine. 75–80 °C or
+  throttled ≠ 0x0: fan or metal case.
+- Whether the Active Cooler fits under the screen depends on the header height:
+  check when the parts arrive; otherwise a 5–8 mm passive heatsink.
+
+## Next iteration (ideas, not decided)
+
+- One enclosure instead of a Pi box inside a box.
+- The case is the heatsink: aluminium shell on the SoC through a thermal pad,
+  fanless (as commercial fanless Pi cases do).
+- Screen as the lid; card slot, charging port and power button on one edge.
+- Power bank as a slide-in or strap-on module: the core unit still works alone
+  with any bank.
+- NVMe under the Pi (bottom board) or in a dedicated slot: smaller, no USB cable.
+  Changes the swappable-vault decision (8 Dec): decide deliberately.
