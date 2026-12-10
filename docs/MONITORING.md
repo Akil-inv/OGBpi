@@ -60,3 +60,21 @@ but "is anything getting worse".
 - SMART through the USB enclosure depends on its bridge chip: check with
   `smartctl` when the NVMe arrives.
 - The short-lived `temps.tsv` (core) is replaced by this layer.
+
+## Findings (alerts on the screen)
+
+fo-health turns readings into advice and sends it with its report; the core shows
+each finding as an alert with a "what to do" line.
+
+| Finding | Alert | What to do |
+|---|---|---|
+| Card reader or drive on USB 2 | "<device> is on USB 2 (slow)" | Reseat the cable, or use a blue USB 3 port |
+| USB reset in the kernel log | "A USB device reset itself" | Usually a loose cable or weak power |
+| I/O errors in the kernel log | "Read/write errors on a drive" | Check its cable; if it repeats, the card or drive may be failing |
+| Undervoltage, or input under 4.75 V | "Power dipped" | Charge the bank, or use a shorter, thicker cable |
+| 70 °C or more, or slowing down to cool | "Running warm" | Let air reach the vents; keep it out of the sun |
+| Boot card file-system errors (red) | "Boot card has errors" | Swap in the spare boot card soon |
+
+A finding clears an hour after its last sign. An amber one can be dismissed; it
+stays away until it clears or the cause changes (another device or port), or until
+a reboot. This replaces the old 75 °C alert.

@@ -11,7 +11,7 @@ Check every row against the enclosure **before printing or cutting**.
 | 3 | Power bank charging port (or panel-mount USB-C extension) | Charge nightly without opening |
 | 4 | Bank % display and its button (same edge as its port) | Battery level |
 | 5 | Card reader slot reachable from outside | Insert cards |
-| 6 | Air in and out for the Active Cooler and the 5V5A module fan | The rig slows down when hot (alert at 75 °C) |
+| 6 | Air in and out for the Active Cooler and the 5V5A module fan | The rig slows down when hot (alert at 70 °C) |
 | 7 | Pi LED visible (light pipe or small hole) | Off/on without the screen |
 | 8 | Access to the boot card and the RTC battery (removable panel) | Spare card swap, battery change |
 | 9 | Room for the NVMe enclosure, 5V5A module and short cables | Fit |
@@ -36,7 +36,7 @@ Optional: panel-mount USB-C for charging, powered USB hub (only if the NVMe powe
 
 - The rig's load is light: it waits on the card and the vault; checksums use a
   fraction of one core at USB speeds. A hot Pi 5 slows down (80 °C, 85 °C), it does
-  not fail; the rig warns at 75 °C and records any slow-down in the run result.
+  not fail; the rig warns at 70 °C and records any slow-down in the run result.
 - A passive heatsink is likely enough **if the box lets the heat out** (vents, or a
   case that is itself the heatsink). Decide by measuring, worst case first (no
   cooler), then in the closed case:

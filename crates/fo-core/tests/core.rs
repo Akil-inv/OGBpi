@@ -10,7 +10,7 @@ use fo_core::classify::Kind;
 use fo_core::config::Config;
 use fo_core::core::{Core, DiskOps, Paths};
 use fo_core::disk::{MountMode, Probe};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const GB: u64 = 1_000_000_000;
 
@@ -643,4 +643,35 @@ fn previous_boot_run_time_is_logged_once() {
     t.core.alive_start();
     let log2 = fs::read_to_string(data.join("core.log")).unwrap();
     assert_eq!(log2.matches("previous_boot").count(), 1);
+}
+
+#[test]
+fn findings_become_alerts_dismissed_stay_away_cleared_go() {
+    let t = T::new();
+    let find = |t: &T, key: &str| {
+        t.status()["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == key)
+            .cloned()
+    };
+    let hot =
+        json!({"key": "hot", "level": "amber", "text": "Running warm (72 °C)", "detail": "Let air reach the vents"});
+    let slow =
+        json!({"key": "usb2:4-1:Reader", "level": "amber", "text": "Reader is on USB 2 (slow)", "detail": "Reseat"});
+    t.core.health_report(&json!({"findings": [hot, slow]})).unwrap();
+    let a = find(&t, "hot").unwrap();
+    assert_eq!(a["detail"], "Let air reach the vents");
+    // Dismissed: stays away while the finding lasts.
+    t.core.dismiss(a["id"].as_u64().unwrap()).unwrap();
+    t.core.health_report(&json!({"findings": [hot, slow]})).unwrap();
+    assert!(find(&t, "hot").is_none());
+    // The reader moved to a USB 3 port: its alert goes by itself.
+    t.core.health_report(&json!({"findings": [hot]})).unwrap();
+    assert!(find(&t, "usb2:4-1:Reader").is_none());
+    // Heat cleared, then back: shown again.
+    t.core.health_report(&json!({"findings": []})).unwrap();
+    t.core.health_report(&json!({"findings": [hot]})).unwrap();
+    assert!(find(&t, "hot").is_some());
 }

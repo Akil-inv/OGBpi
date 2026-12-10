@@ -155,6 +155,12 @@ pub struct Alert {
     pub level: &'static str,
     pub text: String,
     pub at: u64,
+    /// What to do about it (findings from the monitoring layer).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    /// Set for findings: the alert follows the finding of that key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -245,6 +251,8 @@ struct State {
     run: Option<RunView>,
     last: Vec<LastRun>,
     alerts: Vec<Alert>,
+    /// Finding keys the user dismissed (until the finding clears or a reboot).
+    dismissed_findings: BTreeSet<String>,
     stopping: bool,
     stop_flag: Arc<AtomicBool>,
     last_status_write: Option<Instant>,
@@ -365,6 +373,8 @@ impl Core {
             level,
             text: text.into(),
             at: now(),
+            detail: String::new(),
+            key: None,
         });
         if st.alerts.len() > 50 {
             st.alerts.remove(0);
@@ -1092,7 +1102,10 @@ impl Core {
             .map(|a| a.iter().filter_map(|e| e.as_str().map(clean_line)).collect())
             .unwrap_or_default();
         let mut st = self.st.lock().unwrap();
-        let changed = st.health != comps || !events.is_empty();
+        let mut changed = st.health != comps || !events.is_empty();
+        if let Some(f) = report["findings"].as_array() {
+            changed |= Self::sync_findings(&mut st, f);
+        }
         st.health = comps;
         let mut on_vault = false;
         if changed {
@@ -1108,6 +1121,41 @@ impl Core {
             self.publish(&mut st, true);
         }
         Ok(json!({"ok": true, "on_vault": on_vault}))
+    }
+
+    /// Findings from the monitoring layer become alerts (docs/MONITORING.md, Findings).
+    /// A dismissed one stays away while its key is unchanged (a new device or a new
+    /// reading gives a new key) or until the finding clears; cleared ones go.
+    fn sync_findings(st: &mut State, findings: &[Value]) -> bool {
+        let mut keys = BTreeSet::new();
+        let mut changed = false;
+        for f in findings {
+            let (Some(key), Some(text)) = (f["key"].as_str(), f["text"].as_str()) else {
+                continue;
+            };
+            let level = if f["level"] == "red" { "red" } else { "amber" };
+            keys.insert(key.to_string());
+            if st.dismissed_findings.contains(key) {
+                continue;
+            }
+            if let Some(a) = st.alerts.iter_mut().find(|a| a.key.as_deref() == Some(key)) {
+                if a.text != text {
+                    a.text = clean_line(text);
+                    changed = true;
+                }
+                continue;
+            }
+            Self::alert(st, level, clean_line(text));
+            if let Some(a) = st.alerts.last_mut() {
+                a.key = Some(key.to_string());
+                a.detail = clean_line(f["detail"].as_str().unwrap_or(""));
+            }
+            changed = true;
+        }
+        let before = st.alerts.len();
+        st.alerts.retain(|a| a.key.as_ref().is_none_or(|k| keys.contains(k)));
+        st.dismissed_findings.retain(|k| keys.contains(k));
+        changed || st.alerts.len() != before
     }
 
     /// Append events to `_logs/health.log` and rewrite `_logs/health.html`.
@@ -1539,6 +1587,9 @@ impl Core {
         if a.level == "red" {
             return Err("red alerts can't be dismissed".into());
         }
+        if let Some(k) = a.key.clone() {
+            st.dismissed_findings.insert(k);
+        }
         st.alerts.retain(|a| a.id != id);
         self.publish(&mut st, true);
         Ok(json!({"ok": true}))
@@ -1550,15 +1601,7 @@ impl Core {
     pub fn refresh_system(&self) {
         let sys = sysinfo::read_system(&self.paths.data_dir);
         let mut st = self.st.lock().unwrap();
-        let hot = sys.temp_c.is_some_and(|t| t >= 75.0);
-        let was_hot = st.system.temp_c.is_some_and(|t| t >= 75.0);
-        if hot && !was_hot {
-            Self::alert(
-                &mut st,
-                "amber",
-                "Rig is hot (75 °C): it slows down to cool. Shade it or let air reach the fan",
-            );
-        }
+        // Heat is a finding of the monitoring layer (70 °C, or slowing down to cool).
         // Clock: shown while it can't be trusted, gone as soon as network time sets it.
         let lost = self.paths.hw && sys.clock_lost == Some(true);
         let shown = st.alerts.iter().any(|a| a.text.starts_with(CLOCK_ALERT));

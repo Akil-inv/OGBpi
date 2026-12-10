@@ -64,7 +64,8 @@ fn main() {
             let _ = fsutil::append_line_durable(&data.join("health.log"), e);
         }
         logged = h.pending.len();
-        let report = h.report();
+        let mut report = h.report();
+        report["findings"] = json!(metrics.findings(now()));
         let _ = fsutil::atomic_write(&run.join("health.json"), report.to_string().as_bytes());
         let sent = server::request(&sock, &json!({"v": PROTOCOL, "cmd": "health-report", "report": report}));
         if sent.map(|r| r["ok"] == true).unwrap_or(false) {

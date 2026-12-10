@@ -128,7 +128,29 @@ pub struct Collector {
     usb: Option<BTreeMap<String, String>>,
     throttled_now: Option<u32>,
     ext4_errors: Option<u64>,
+    /// Latest readings, for the rules.
+    last_temp: Option<f64>,
+    last_in_v: Option<f64>,
+    /// Storage devices on USB 2 now: port -> product.
+    usb_slow: BTreeMap<String, String>,
+    /// Findings for the screen (docs/MONITORING.md, Findings), by key.
+    active: BTreeMap<String, Finding>,
 }
+
+/// Something in the readings the user can act on. Shown as an alert by the core.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Finding {
+    pub key: String,
+    pub level: &'static str,
+    pub text: String,
+    pub detail: String,
+    /// Cleared after this unless seen again.
+    #[serde(skip)]
+    pub until: u64,
+}
+
+/// A finding stays an hour after its last sign.
+pub const FINDING_HOLD_S: u64 = 3600;
 
 impl Collector {
     pub fn new(src: Sources, data_dir: &Path, now: u64) -> Collector {
@@ -151,6 +173,102 @@ impl Collector {
             usb: None,
             throttled_now: None,
             ext4_errors: None,
+            last_temp: None,
+            last_in_v: None,
+            usb_slow: BTreeMap::new(),
+            active: BTreeMap::new(),
+        }
+    }
+
+    /// Current findings (expired ones dropped).
+    pub fn findings(&mut self, now: u64) -> Vec<Finding> {
+        self.active.retain(|_, f| f.until > now);
+        self.active.values().cloned().collect()
+    }
+
+    fn raise(&mut self, now: u64, key: &str, level: &'static str, text: String, detail: &str) {
+        self.active.insert(
+            key.to_string(),
+            Finding {
+                key: key.to_string(),
+                level,
+                text,
+                detail: detail.to_string(),
+                until: now + FINDING_HOLD_S,
+            },
+        );
+    }
+
+    /// Turn readings and events into advice the user can act on.
+    fn rules(&mut self, now: u64, events: &[Value]) {
+        if let Some(t) = self.last_temp.filter(|t| *t >= 70.0) {
+            self.raise(
+                now,
+                "hot",
+                "amber",
+                format!("Running warm ({t:.0} °C)"),
+                "Let air reach the vents; keep it out of the sun",
+            );
+        }
+        let thr = self.throttled_now.unwrap_or(0);
+        if thr & 0xC != 0 {
+            self.raise(
+                now,
+                "hot",
+                "amber",
+                "Slowing down to cool".into(),
+                "Let air reach the vents; keep it out of the sun",
+            );
+        }
+        let low_v = self.last_in_v.filter(|v| *v < 4.75);
+        if thr & 1 != 0 || low_v.is_some() {
+            let text = match low_v {
+                Some(v) => format!("Power dipped ({v:.2} V)"),
+                None => "Power dipped (undervoltage)".into(),
+            };
+            self.raise(
+                now,
+                "power",
+                "amber",
+                text,
+                "Charge the bank, or use a shorter, thicker cable",
+            );
+        }
+        for (port, product) in self.usb_slow.clone() {
+            self.raise(
+                now,
+                &format!("usb2:{port}:{product}"),
+                "amber",
+                format!("{product} is on USB 2 (slow)"),
+                "Reseat the cable, or use a blue USB 3 port",
+            );
+        }
+        for e in events {
+            let msg = e["data"]["msg"].as_str().unwrap_or("").to_lowercase();
+            match e["what"].as_str() {
+                Some("bootcard_fs_errors") => self.raise(
+                    now,
+                    "bootcard",
+                    "red",
+                    "Boot card has errors".into(),
+                    "Swap in the spare boot card soon",
+                ),
+                Some("kernel") if msg.contains("reset superspeed") || msg.contains("reset high-speed") => self.raise(
+                    now,
+                    "usb_reset",
+                    "amber",
+                    "A USB device reset itself".into(),
+                    "Usually a loose cable or weak power: check the cables",
+                ),
+                Some("kernel") if msg.contains("i/o error") || msg.contains("blk_update_request") => self.raise(
+                    now,
+                    "io_error",
+                    "amber",
+                    "Read/write errors on a drive".into(),
+                    "Check its cable; if it repeats, the card or drive may be failing",
+                ),
+                _ => {}
+            }
         }
     }
 
@@ -163,6 +281,7 @@ impl Collector {
     pub fn tick(&mut self, now: u64) -> Vec<Value> {
         let mut events = Vec::new();
         self.sample(&mut events);
+        self.rules(now, &events);
         for e in &events {
             self.write(now, e);
         }
@@ -181,8 +300,9 @@ impl Collector {
     fn sample(&mut self, events: &mut Vec<Value>) {
         let w = &mut self.w;
         w.samples += 1;
-        if let Some(t) = read_num(&self.src.p("/sys/class/thermal/thermal_zone0/temp")) {
-            w.temp_c.add(t / 1000.0);
+        self.last_temp = read_num(&self.src.p("/sys/class/thermal/thermal_zone0/temp")).map(|t| t / 1000.0);
+        if let Some(t) = self.last_temp {
+            w.temp_c.add(t);
         }
         if let Some(f) = read_num(&self.src.p("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")) {
             w.cpu_mhz.add(f / 1000.0);
@@ -238,6 +358,7 @@ impl Collector {
             }
             if let Some(out) = run("vcgencmd", &["pmic_read_adc"]) {
                 let (v, watts) = parse_pmic(&out);
+                self.last_in_v = v;
                 if let Some(v) = v {
                     self.w.in_v.add(v);
                 }
@@ -247,7 +368,13 @@ impl Collector {
             }
         }
         // USB devices: what is plugged in and at what speed.
-        let now_usb = usb_devices(&self.src.p("/sys/bus/usb/devices"));
+        let devs = usb_devices(&self.src.p("/sys/bus/usb/devices"));
+        self.usb_slow = devs
+            .iter()
+            .filter(|(_, d)| d.storage && d.speed > 0 && d.speed < 5000)
+            .map(|(k, d)| (k.clone(), d.product.clone()))
+            .collect();
+        let now_usb: BTreeMap<String, String> = devs.into_iter().map(|(k, d)| (k, d.desc())).collect();
         if let Some(prev) = &self.usb {
             for (k, v) in &now_usb {
                 match prev.get(k) {
@@ -395,8 +522,21 @@ pub fn parse_pmic(out: &str) -> (Option<f64>, Option<f64>) {
     (ext5v, (!amps.is_empty()).then_some(watts))
 }
 
-/// USB devices by port (`4-1.1`): "product (speed Mb/s)". Hubs and root hubs left out.
-fn usb_devices(dir: &Path) -> BTreeMap<String, String> {
+struct UsbDev {
+    product: String,
+    speed: u32,
+    /// Mass storage (card reader, drive): interface class 08.
+    storage: bool,
+}
+
+impl UsbDev {
+    fn desc(&self) -> String {
+        format!("{} ({} Mb/s)", self.product, self.speed)
+    }
+}
+
+/// USB devices by port (`4-1.1`). Hubs and root hubs left out.
+fn usb_devices(dir: &Path) -> BTreeMap<String, UsbDev> {
     let mut out = BTreeMap::new();
     let Ok(rd) = fs::read_dir(dir) else { return out };
     for e in rd.flatten() {
@@ -421,7 +561,24 @@ fn usb_devices(dir: &Path) -> BTreeMap<String, String> {
                 pr
             }
         };
-        out.insert(name, format!("{product} ({} Mb/s)", rd("speed")));
+        let storage = fs::read_dir(&p)
+            .map(|d| {
+                d.flatten().any(|i| {
+                    i.file_name().to_string_lossy().contains(':')
+                        && fs::read_to_string(i.path().join("bInterfaceClass"))
+                            .map(|c| c.trim() == "08")
+                            .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+        out.insert(
+            name,
+            UsbDev {
+                product,
+                speed: rd("speed").parse().unwrap_or(0),
+                storage,
+            },
+        );
     }
     out
 }
@@ -507,6 +664,7 @@ mod tests {
         w("sys/bus/usb/devices/4-1/product", "USB3.0 Card Reader\n");
         w("sys/bus/usb/devices/4-1/speed", "5000\n");
         w("sys/bus/usb/devices/4-1/bDeviceClass", "00\n");
+        w("sys/bus/usb/devices/4-1/4-1:1.0/bInterfaceClass", "08\n");
         w("sys/bus/usb/devices/usb4/speed", "5000\n");
     }
 
