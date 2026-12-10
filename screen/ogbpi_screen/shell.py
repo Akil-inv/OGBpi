@@ -381,7 +381,7 @@ class Shell:
         for i, (ic, t, action, ok) in enumerate(items[:10]):
             x = 16 + (i % 2) * 138
             y = 66 + (i // 2) * 46
-            c.rect(x, y, x + 130, y + 40, "surface2", r=10)
+            c.rect(x, y, x + 130, y + 40, "btn" if ok else "surface2", r=10, outline="btn_line" if ok else None)
             c.icon(x + 10, y + 10, ic if ic in kit.I else "info", 18, fill="text" if ok else "muted")
             c.text(x + 36, y + 12, t, 12, "SemiBold", fill="text" if ok else "muted", max_w=90)
             if ok:

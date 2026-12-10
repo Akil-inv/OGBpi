@@ -44,9 +44,9 @@ class App:
         pages = max(1, (len(hist) + 4) // 5)
         if pages > 1:
             c.text(20, 278, f"Page {self.page + 1} of {pages}", 10.5, fill="muted")
-        kit.button(c, 50, 92, "schedule", "Today", fill="blue" if self.today else "surface2",
+        kit.button(c, 50, 92, "schedule", "Today", fill="blue" if self.today else "btn",
                    action=("app", "today", True))
-        kit.button(c, 98, 140, "history", "Whole trip", fill="surface2" if self.today else "blue",
+        kit.button(c, 98, 140, "history", "Whole trip", fill="btn" if self.today else "blue",
                    action=("app", "today", False))
         if pages > 1:
             kit.button(c, 146, 188, "next", "More", action=("app", "more"))

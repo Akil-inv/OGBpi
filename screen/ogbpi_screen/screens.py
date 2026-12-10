@@ -215,12 +215,12 @@ def s03_question(ctx, q):
     sug = q.get("suggest")
     armed = ctx.armed == f"vault:{q['id']}"
     kit.button(c, 70, 132, "card", "Camera card", "Back it up · tap",
-               fill="blue" if sug == "CameraCard" else "surface2",
+               fill="blue" if sug == "CameraCard" else "btn",
                subcol=(220, 232, 255) if sug == "CameraCard" else "muted",
                action=("answer", q["id"], "camera"))
     kit.button(c, 140, 202, "vault", "Tap again" if armed else "Vault",
                "Writes · double-tap" if not armed else "Writes to this disk",
-               fill="amber" if armed else ("blue" if sug == "Vault" else "surface2"),
+               fill="amber" if armed else ("blue" if sug == "Vault" else "btn"),
                fg="dark" if armed else "text", subcol="dark" if armed else "muted",
                action=("arm", f"vault:{q['id']}"))
     kit.nav(c, "Home", armed=ctx.armed)
@@ -252,7 +252,7 @@ def owner_picker(ctx, c, session, y0=50):
         x0 = RX0 + 6 + (i % cols) * (w + gap)
         ry = y + (i // cols) * (h + gap)
         sel = name == owner
-        c.rect(x0, ry, x0 + w, ry + h, "blue" if sel else "surface2", r=10, outline=None if sel else "line")
+        c.rect(x0, ry, x0 + w, ry + h, "blue" if sel else "btn", r=10, outline=None if sel else "btn_line")
         if cols == 1:
             c.icon(x0 + 12, ry + (h - 20) / 2, "check" if sel else "person", 20)
             c.text(x0 + 38, ry + (h - 17) / 2, name, size, "SemiBold", max_w=w - 46)

@@ -37,9 +37,11 @@ I = {  # Material Icons code points
 }
 
 P = {  # palette
-    "bg": (12, 15, 20), "surface": (24, 29, 37), "surface2": (48, 58, 74),
-    "line": (86, 100, 122), "text": (240, 244, 248), "muted": (139, 150, 168),
+    "bg": (12, 15, 20), "surface": (24, 29, 37), "surface2": (34, 41, 52),
+    "line": (52, 61, 75), "text": (240, 244, 248), "muted": (139, 150, 168),
     "blue": (59, 130, 246), "blue_bg": (14, 34, 66),
+    # Anything you can tap: blue-slate with a light edge. Nothing else uses these.
+    "btn": (34, 56, 96), "btn_line": (92, 132, 200),
     "amber": (245, 158, 11), "amber_bg": (66, 44, 6),
     "green": (34, 197, 94), "green_bg": (8, 74, 40),
     "red": (239, 68, 68), "red_bg": (96, 16, 20),
@@ -194,9 +196,10 @@ def nav(c, active="Home", locked=False, armed=None):
         y0 = NAV_Y0 + (i // 2) * (bh + gap)
         is_locked = locked and label in ("Photos", "Menu")
         here = (label == "Power" and armed == "power")
-        fill = "amber" if here else ("blue_bg" if label == active and not locked else "surface2")
-        c.rect(x0, y0, x0 + bw, y0 + bh, fill, r=12)
-        fc = "dark" if here else ("muted" if is_locked else ("blue" if label == active and not locked else "text"))
+        cur = label == active and not locked
+        fill = "amber" if here else ("blue" if cur else ("surface2" if is_locked else "btn"))
+        c.rect(x0, y0, x0 + bw, y0 + bh, fill, r=12, outline="btn_line" if fill == "btn" else None)
+        fc = "dark" if here else ("muted" if is_locked else "text")
         cx = x0 + bw / 2
         c.icon(cx, y0 + 6, "lock" if is_locked else ic, 20, fill=fc, anchor="ma")
         c.text(cx, y0 + 29, "Tap again" if here else label, 10.5, "SemiBold", fill=fc, anchor="ma")
@@ -212,8 +215,10 @@ def title(c, kicker, big, sub=None, colr="text", kcol="muted"):
         c.text(20, 96, sub, 11, fill="muted", max_w=SPLIT - 34)
 
 
-def button(c, y0, y1, ic, label, sub=None, fill="surface2", fg="text", subcol="muted", action=None):
-    c.rect(RX0 + 6, y0, RX1 - 6, y1, fill, r=12, outline="line" if fill == "surface2" else None)
+def button(c, y0, y1, ic, label, sub=None, fill="btn", fg="text", subcol="muted", action=None):
+    if fill == "btn" and action is None:
+        fill = "surface2"  # not tappable: doesn't look like a button
+    c.rect(RX0 + 6, y0, RX1 - 6, y1, fill, r=12, outline="btn_line" if fill == "btn" else None)
     c.icon(RX0 + 16, y0 + 9, ic, 18, fill=fg)
     c.text(RX0 + 40, y0 + 10, label, 12.5, "SemiBold", fill=fg, max_w=RX1 - RX0 - 52)
     if sub:
