@@ -248,6 +248,8 @@ struct State {
     flight: Option<flight::Report>,
     /// Last activity, for idle shutdown.
     last_active: Option<Instant>,
+    /// Highest temperature since the last `temp_tick` (sampled every 5 s).
+    temp_peak: Option<f32>,
     /// Latest report from fo-health.
     health: Value,
     /// Health events waiting for a vault to be written to `_logs/health.log`.
@@ -1521,8 +1523,38 @@ impl Core {
         } else if !lost && shown {
             st.alerts.retain(|a| !a.text.starts_with(CLOCK_ALERT));
         }
+        if let Some(t) = sys.temp_c {
+            st.temp_peak = Some(st.temp_peak.map_or(t, |p| p.max(t)));
+        }
         st.system = sys;
         self.publish(&mut st, false);
+    }
+
+    /// Every 5 minutes: the window's peak temperature and the throttle flags, one
+    /// line in `<data>/temps.tsv` (about a week kept). See docs/BUILD.md, Cooling.
+    pub fn temp_tick(&self) {
+        let (peak, thr) = {
+            let mut st = self.st.lock().unwrap();
+            (st.temp_peak.take(), st.system.throttled)
+        };
+        let Some(peak) = peak else { return };
+        let (d, hm, _) = local_time(now());
+        let line = format!(
+            "{d} {}:{}\t{peak:.1}\t{}",
+            &hm[..2],
+            &hm[2..],
+            thr.map(|t| format!("{t:#x}")).unwrap_or_default()
+        );
+        let f = self.paths.data_dir.join("temps.tsv");
+        let _ = fsutil::append_line_durable(&f, &line);
+        // Trim: keep the last 7 days (2016 lines) once it passes 8.
+        if let Ok(text) = fs::read_to_string(&f) {
+            let lines: Vec<&str> = text.lines().collect();
+            if lines.len() > 2304 {
+                let keep = lines[lines.len() - 2016..].join("\n") + "\n";
+                let _ = fsutil::atomic_write(&f, keep.as_bytes());
+            }
+        }
     }
 
     // ---- overnight vault check ----------------------------------------------------------
