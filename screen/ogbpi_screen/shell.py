@@ -477,6 +477,12 @@ class Shell:
             self.result(self.gate.call("flight", mode="off" if on else "on"))
         elif key == "infield":
             on = bool((st.get("infield") or {}).get("on", True))
+            if not on and getattr(self, "remote_tap", False):
+                # In field lets the rig power itself off: nobody may be near it to
+                # switch it back on. Only from the rig's own screen.
+                self.local_alert("In field only from the rig's screen", "amber",
+                                 "From the mirror the rig could power off")
+                return True
             self.result(self.gate.call("infield", mode="off" if on else "on"))
         elif key == "power":
             if getattr(self, "remote_tap", False):

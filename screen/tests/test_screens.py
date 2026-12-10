@@ -307,3 +307,23 @@ def test_mirror_tailnet_needs_no_code_and_paired_devices_are_remembered(tmp_path
             urllib.request.urlopen(base + "/")  # a new device still needs the code
     finally:
         m.stop()
+
+
+def test_in_field_refused_from_the_mirror_allowed_on_the_rig(tmp_path):
+    import copy
+    gate = FakeGate({"ok": True, "result": {"on": True}})
+    sh = make_shell(tmp_path, gate)
+    st = copy.deepcopy(fixtures.scenarios()["S01-home"])
+    st["infield"] = {"on": False, "offered": True}
+    sh.update(st)
+    sh.render()
+    chip = next(t for t in sh.canvas.taps if t[4] == ("arm", "infield"))
+    fx = (chip[0] + chip[2]) / 2
+    for _ in range(2):
+        sh.tap(fx, 15, remote=True)
+        sh.render()
+    assert not any(c[0] == "infield" for c in gate.calls)
+    for _ in range(2):
+        sh.tap(fx, 15)
+        sh.render()
+    assert ("infield", {"mode": "on"}) in gate.calls

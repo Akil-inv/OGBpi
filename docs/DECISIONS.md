@@ -566,7 +566,7 @@ switch only exists while the mirror is on.**
 |---|---|---|
 | Idle shutdown | After `idle_shutdown_min` (15) with nothing going on | **Never** |
 | After the overnight vault check | Powers off | Stays on |
-| Switch | "In field" chip next to the flight icon, shown only while the mirror is on; double tap (from the mirror too). `fo-ctl infield on/off` | Same chip reads "Test bed" (amber) |
+| Switch | "In field" chip next to the flight icon, shown only while the mirror is on; double tap. To Test bed: from the mirror too. **Back to In field: only on the rig's own screen** (or `fo-ctl infield on` over SSH) | Same chip reads "Test bed" (amber) |
 | Back to field | — | Chip back to "In field", mirror off (`sudo ogbpi-maint mirror off`), a reboot, or flight mode on (which also sets "In field" on) |
 | Shown | — | Amber "Test bed" chip and alert "Profile: TEST BED"; Settings shows it |
 
