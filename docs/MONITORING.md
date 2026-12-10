@@ -30,13 +30,33 @@ but "is anything getting worse".
 5. Analysis on the NAS: a report first (trends, events per day and per card),
    a dashboard later if wanted.
 
+## Phase 1: built (10 Dec 2026)
+
+- `fo-health` samples every pass (~15 s): temperature, input voltage (EXT5V) and
+  board power (PMIC rails), throttle flags, fan rpm, CPU MHz, load, free memory,
+  boot-card KB written, boot-card ext4 error count, USB devices and their speed,
+  kernel messages matching I/O, USB reset/disconnect, under-voltage, file-system,
+  NVMe, watchdog and out-of-memory patterns.
+- `{"kind":"summary"}` every 5 min (min/avg/max per reading);
+  `{"kind":"event"}` at once: `throttle` (bit changes), `usb_added/removed/changed`,
+  `usb_present` (at start), `bootcard_fs_errors`, `kernel` (20 per window, the rest
+  counted as `kernel_more`).
+- `{"kind":"run"}` from the core after each backup: seconds, MB copied, overall
+  MB/s, card read time and MB/s, re-copies, failures, card and vault USB speed,
+  vault file system.
+- Files: `/var/lib/ogbpi/metrics/YYYY-MM-DD.jsonl`, 30 days kept; copied to
+  `<vault>/_logs/metrics/<rig>/` every 15 min when no backup or vault check runs.
+- Look: `tail -3 /var/lib/ogbpi/metrics/$(date +%F).jsonl`;
+  events only: `grep '"event"' /var/lib/ogbpi/metrics/*.jsonl | tail`.
+- Not yet: SMART (with the NVMe), energy per run (from the summaries at analysis).
+
 ## Phases
 
-- Phase 1 (before the trip): collector, events, copy to the vault.
+- Phase 1 (before the trip): collector, events, copy to the vault. **Built.**
 - Phase 2 (after): NAS import, yearly cleanup, analysis report.
 
 ## Open
 
 - SMART through the USB enclosure depends on its bridge chip: check with
   `smartctl` when the NVMe arrives.
-- The 5-minute temperature peak in `temps.tsv` (core) moves into this layer.
+- The short-lived `temps.tsv` (core) is replaced by this layer.

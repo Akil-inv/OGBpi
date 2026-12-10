@@ -5,6 +5,20 @@ problem. The parts are available to anyone; the value is in knowing how the syst
 behaves and designing around it. So the prototype's first job is to **measure and
 learn**; the product (own board, enclosure, components) follows from the data.
 
+## The four pillars
+
+Every optimisation must improve at least one, in small affordable steps (no big
+funding):
+
+1. **Small form**
+2. **Long battery life**
+3. **Minimal heat, excellent heat management**
+4. **Transfer speed**
+
+The monitoring layer measures each: board power and input voltage (battery),
+temperature and throttling (heat), copy speed per run (speed). Form is measured
+with a ruler.
+
 ## Product hardware direction (not decided; to be informed by measurements)
 
 - **Raspberry Pi Compute Module 5 (CM5)** on our **own carrier board**: the CM5

@@ -22,6 +22,7 @@ use crate::engine::{self, Event, Faults, Job, Outcome, RunError, Verdict};
 use crate::flight;
 use crate::fsutil;
 use crate::identity::{self, Registry, VaultMarker};
+use crate::metrics;
 use crate::question::Questions;
 use crate::reverify::{self, ReverifyJob, ReverifyOutcome, ReverifyResult};
 use crate::sysinfo::{self, Led, LedPath};
@@ -209,6 +210,8 @@ struct RunView {
     verified_files: usize,
     failed: Vec<String>,
     recopies: usize,
+    /// When the card was fully read (backup), for the card read speed.
+    card_done_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -248,8 +251,6 @@ struct State {
     flight: Option<flight::Report>,
     /// Last activity, for idle shutdown.
     last_active: Option<Instant>,
-    /// Highest temperature since the last `temp_tick` (sampled every 5 s).
-    temp_peak: Option<f32>,
     /// Latest report from fo-health.
     health: Value,
     /// Health events waiting for a vault to be written to `_logs/health.log`.
@@ -800,6 +801,7 @@ impl Core {
                 Event::Recopy { .. } => r.recopies += 1,
                 Event::Failed { card_path, .. } => r.failed.push(card_path),
                 Event::CardDone => {
+                    r.card_done_at = Some(now());
                     if r.kind == "backup" {
                         r.phase = "card_done";
                         self.led.set(Led::CardDone);
@@ -852,6 +854,7 @@ impl Core {
             }
         }
         log_line(&self.paths.data_dir, &json!({"run": last}));
+        let perf = self.run_perf(&st, &last, vault);
         self.power_check(&mut st);
         let h = self.record_history(&mut st, &last);
         let vault_log = (vault.root.clone(), last.clone(), h);
@@ -876,6 +879,7 @@ impl Core {
         // Vault writes (fsync on a slow USB drive can take many seconds) outside the lock.
         Self::vault_log(&vault_log.0, &vault_log.1, &vault_log.2);
         drop(io);
+        let _ = metrics::write_line(&self.paths.data_dir, now(), &perf);
         self.kick();
     }
 
@@ -1266,6 +1270,50 @@ impl Core {
     }
 
     /// One line per run: on the boot card (survives vault swaps, no file names) and on the vault.
+    /// One `{"kind":"run"}` metrics line: how fast this card went (speed pillar,
+    /// docs/PRODUCT.md). Power and heat during the run are in the 5-minute summaries.
+    fn run_perf(&self, st: &State, last: &LastRun, vault: &VaultSlot) -> Value {
+        let r = st.run.as_ref();
+        let started = r.map(|r| r.started).unwrap_or(last.finished_at);
+        let secs = last.finished_at.saturating_sub(started).max(1);
+        let o = last.outcome.as_ref();
+        let bytes = o.map(|o| o.copied_bytes).unwrap_or(0);
+        let mb = bytes as f64 / 1e6;
+        let card_s = r.and_then(|r| r.card_done_at).map(|t| t.saturating_sub(started).max(1));
+        json!({
+            "kind": "run",
+            "card_id": last.card_id, "label": last.label,
+            "verdict": last.verdict, "refused": last.refused,
+            "started": started, "seconds": secs,
+            "files": o.map(|o| o.files_on_card), "copied": o.map(|o| o.copied),
+            "copied_mb": (mb * 10.0).round() / 10.0,
+            "mb_s": ((mb / secs as f64) * 10.0).round() / 10.0,
+            "card_read_s": card_s,
+            "card_read_mb_s": card_s.map(|c| ((mb / c as f64) * 10.0).round() / 10.0),
+            "recopies": r.map(|r| r.recopies), "failed": o.map(|o| o.failed.len()),
+            "card_usb_mbps": r.and_then(|r| r.card_usb_mbps),
+            "vault_usb_mbps": self.usb_speed(&vault.dev),
+            "vault_fs": vault.probe.fs_type,
+        })
+    }
+
+    /// Every 15 minutes (fo-core): copy the metrics files to the vault, when no
+    /// backup or vault check is using it. Outside the state lock (slow drives).
+    pub fn metrics_to_vault(&self) {
+        let st = self.st.lock().unwrap();
+        let busy = st.run.is_some() || st.stopping || st.vault_check.as_ref().is_some_and(|v| v.running);
+        let Some(root) = st.vault.as_ref().map(|v| v.root.clone()).filter(|_| !busy) else {
+            return;
+        };
+        let io = self.vault_io.lock().unwrap();
+        drop(st);
+        let rig = fs::read_to_string("/proc/sys/kernel/hostname")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        metrics::copy_to_vault(&self.paths.data_dir, &root, if rig.is_empty() { "rig" } else { &rig });
+        drop(io);
+    }
+
     /// Add a run to the history (status and the boot card). Returns the entry; the
     /// vault's own copy is written by `vault_log`, after the state lock is released.
     fn record_history(&self, st: &mut State, last: &LastRun) -> Value {
@@ -1523,38 +1571,8 @@ impl Core {
         } else if !lost && shown {
             st.alerts.retain(|a| !a.text.starts_with(CLOCK_ALERT));
         }
-        if let Some(t) = sys.temp_c {
-            st.temp_peak = Some(st.temp_peak.map_or(t, |p| p.max(t)));
-        }
         st.system = sys;
         self.publish(&mut st, false);
-    }
-
-    /// Every 5 minutes: the window's peak temperature and the throttle flags, one
-    /// line in `<data>/temps.tsv` (about a week kept). See docs/BUILD.md, Cooling.
-    pub fn temp_tick(&self) {
-        let (peak, thr) = {
-            let mut st = self.st.lock().unwrap();
-            (st.temp_peak.take(), st.system.throttled)
-        };
-        let Some(peak) = peak else { return };
-        let (d, hm, _) = local_time(now());
-        let line = format!(
-            "{d} {}:{}\t{peak:.1}\t{}",
-            &hm[..2],
-            &hm[2..],
-            thr.map(|t| format!("{t:#x}")).unwrap_or_default()
-        );
-        let f = self.paths.data_dir.join("temps.tsv");
-        let _ = fsutil::append_line_durable(&f, &line);
-        // Trim: keep the last 7 days (2016 lines) once it passes 8.
-        if let Ok(text) = fs::read_to_string(&f) {
-            let lines: Vec<&str> = text.lines().collect();
-            if lines.len() > 2304 {
-                let keep = lines[lines.len() - 2016..].join("\n") + "\n";
-                let _ = fsutil::atomic_write(&f, keep.as_bytes());
-            }
-        }
     }
 
     // ---- overnight vault check ----------------------------------------------------------

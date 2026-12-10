@@ -14,6 +14,7 @@ use std::time::Duration;
 use fo_core::core::now;
 use fo_core::health::housekeep;
 use fo_core::health::{default_watched, Health, Systemd};
+use fo_core::metrics::{Collector, Sources};
 use fo_core::server::{self, PROTOCOL};
 use fo_core::{fallback, fsutil, sd};
 use serde_json::json;
@@ -33,8 +34,11 @@ fn main() {
     // Events already in <data>/health.log (pending ones are resent to the core until accepted).
     let mut logged = 0;
     let mut last_housekeeping = 0u64;
+    // Monitoring layer (docs/MONITORING.md): samples every pass, summary every 5 min.
+    let mut metrics = Collector::new(Sources::rig(), &data, now());
     sd::notify("READY=1");
     loop {
+        metrics.tick(now());
         let status = server::request(&sock, &json!({"v": PROTOCOL, "cmd": "status"}))
             .ok()
             .filter(|r| r["ok"] == true)
@@ -44,6 +48,7 @@ fn main() {
         if now().saturating_sub(last_housekeeping) > 24 * 3600 {
             let (state, reason) = housekeep(&data);
             h.set_bootcard(state, reason, now());
+            metrics.rotate(now());
             last_housekeeping = now();
         }
         // The screen app is dead: draw the fallback screen (S16) so the verdict is never lost.

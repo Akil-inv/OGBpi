@@ -125,9 +125,11 @@ fn main() {
             if n.is_multiple_of(12) {
                 c4.vault_check_tick();
             }
+            if n > 0 && n.is_multiple_of(180) {
+                c4.metrics_to_vault(); // every 15 min: monitoring files to the vault
+            }
             if n > 0 && n.is_multiple_of(60) {
                 c4.alive_tick(false); // every 5 min: how long a battery lasted, after the fact
-                c4.temp_tick(); // and the 5-minute peak temperature
             }
             n += 1;
             std::thread::sleep(Duration::from_secs(5));

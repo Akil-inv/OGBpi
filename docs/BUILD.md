@@ -43,9 +43,8 @@ Optional: panel-mount USB-C for charging, powered USB hub (only if the NVMe powe
   `while :; do vcgencmd measure_temp; vcgencmd get_throttled; sleep 10; done`
   during `sudo ogbpi-simcard`. Under ~70 °C: passive is fine. 75–80 °C or
   throttled ≠ 0x0: fan or metal case.
-- History: every 5 minutes the core writes the window's **peak** temperature and the
-  throttle flags to `/var/lib/ogbpi/temps.tsv` (about a week kept):
-  `sort -t$'\t' -k2 -n /var/lib/ogbpi/temps.tsv | tail -5` shows the hottest moments.
+- History: the monitoring layer (MONITORING.md) records temperature min/avg/max
+  every 5 minutes and every throttle event, in `/var/lib/ogbpi/metrics/`.
   Measured 10 Dec 2026, bare board, open air, simcard run: peak 56.5 °C, 0x0.
 - Whether the Active Cooler fits under the screen depends on the header height:
   check when the parts arrive; otherwise a 5–8 mm passive heatsink.
