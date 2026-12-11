@@ -2,6 +2,7 @@
 
 import copy
 import os
+import struct
 import time
 
 NOW = int(time.time())
@@ -108,3 +109,20 @@ def make_vault(root, n=20):
                 f"Inserted:  2026-12-20 06:14 IST\nFiles:     {n} (1 bytes)\n")
     _ = Image
     return rel
+def tiny_nef(path):
+    """A TIFF like a NEF: IFD0 (Make, Model, ExifIFD pointer) and an Exif IFD."""
+    make, model = b"NIKON CORPORATION\0", b"NIKON Z 8\0"
+    # layout: header 8 | IFD0 at 8 (3 entries) | Exif IFD | data
+    ifd0 = 8; n0 = 3; ifd0_len = 2 + n0 * 12 + 4
+    exif = ifd0 + ifd0_len; n1 = 4; exif_len = 2 + n1 * 12 + 4
+    data = exif + exif_len
+    blob = b""
+    def put(b):
+        nonlocal blob
+        off = data + len(blob); blob += b; return off
+    mk = put(make); md = put(model); et = put(struct.pack("<II", 1, 250)); fn = put(struct.pack("<II", 28, 10))
+    e = lambda tag, typ, cnt, val: struct.pack("<HHII", tag, typ, cnt, val)
+    out = b"II*\0" + struct.pack("<I", ifd0)
+    out += struct.pack("<H", n0) + e(0x010F, 2, len(make), mk) + e(0x0110, 2, len(model), md) + e(0x8769, 4, 1, exif) + b"\0\0\0\0"
+    out += struct.pack("<H", n1) + e(0x829A, 5, 1, et) + e(0x829D, 5, 1, fn) + struct.pack("<HHIHH", 0x8827, 3, 1, 400, 0) + e(0x9003, 2, 20, put(b"2026:12:10 08:18:22\0")) + b"\0\0\0\0"
+    open(path, "wb").write(out + blob)

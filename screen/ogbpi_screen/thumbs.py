@@ -137,3 +137,53 @@ class Cache:
             except OSError:
                 pass
         return im
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def meta(path):
+    """Camera, lens and exposure from the file's EXIF (JPEG or TIFF-based raw). {} if none."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(2)
+            f.seek(0)
+            if head == b"\xff\xd8":
+                with Image.open(f) as im:
+                    ex = im.getexif()
+            else:  # NEF and other TIFF-based raws: the tags are near the start
+                ex = Image.Exif()
+                ex.load(f.read(1 << 20))
+        sub = ex.get_ifd(0x8769)
+    except Exception:  # noqa: BLE001 (unreadable metadata is not an error)
+        return {}
+    out = {}
+    model = str(ex.get(0x0110, "")).strip("\x00 ")
+    make = str(ex.get(0x010F, "")).strip("\x00 ").split(" ")[0]
+    if model:
+        out["camera"] = model if model.upper().startswith(make.upper()) else f"{make} {model}".strip()
+    lens = str(sub.get(0xA434, "")).strip("\x00 ")
+    if lens:
+        out["lens"] = lens
+    t = _num(sub.get(0x829A))
+    if t:
+        out["shutter"] = f"1/{round(1 / t)} s" if t < 1 else f"{t:g} s"
+    fn = _num(sub.get(0x829D))
+    if fn:
+        out["aperture"] = f"f/{fn:g}"
+    iso = sub.get(0x8827)
+    if isinstance(iso, tuple):
+        iso = iso[0] if iso else None
+    if iso:
+        out["iso"] = f"ISO {iso}"
+    fl = _num(sub.get(0x920A))
+    if fl:
+        out["focal"] = f"{fl:g} mm"
+    taken = str(sub.get(0x9003) or ex.get(0x0132) or "").strip("\x00 ")
+    if taken:
+        out["taken"] = taken[:16].replace(":", "-", 2)
+    return out
