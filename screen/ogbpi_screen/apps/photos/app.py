@@ -9,7 +9,7 @@ import time
 
 from ogbpi_screen import kit
 from ogbpi_screen.kit import CX, RX0, RX1, SPLIT, H, W
-from ogbpi_screen.model import day_label, hm, session_files, sessions
+from ogbpi_screen.model import day_label, hm, session_files, session_proof, sessions
 
 ROWS = 6
 GRID = 16
@@ -150,6 +150,7 @@ class App:
         c.text(12, bar + 15, f"{os.path.basename(name)} · {when}", 11.5, fill=(220, 220, 220), max_w=W - 190)
         n = len(self.files)
         c.text(W - 76, bar + 15, f"{self.index + 1} / {n}", 11.5, "SemiBold", anchor="ma")
+        self.draw_proof(c, name, bar)
         # Tapping the left or right half of the photo also steps.
         c.tap(0, 60, W / 2, bar, ("app", "step", -1))
         c.tap(W / 2, 60, W, bar, ("app", "step", 1))
@@ -162,6 +163,26 @@ class App:
         c.icon(12, 14, "back", 22)
         c.text(34, 17, "Grid", 12.5, "SemiBold")
         c.tap(0, 0, 110, 56, ("app", "grid"))
+
+    def draw_proof(self, c, name, bar):
+        """One line above the bar: what the backup recorded for this photo (never more than it knows)."""
+        hashes, damaged = getattr(self, "proof", ({}, {}))
+        if name in damaged:
+            text, colour, ic = f"Damaged copy · found {day_label(damaged[name].get('at'))}: on the recon list", \
+                "red", "error"
+        elif name in hashes:
+            vc = (self.api.status.get("vault_check") or {}).get("last") or {}
+            if vc.get("complete") and vc.get("started", 0) > getattr(self, "copied_at", 0):
+                check = f"vault check {day_label(vc['started'])} {hm(vc['started'])} OK"
+            else:
+                check = "not re-checked yet"
+            text, colour, ic = f"Proven · xxh128 {hashes[name][:8]}… · card {getattr(self, 'card', '')} · {check}", \
+                "green", "check"
+        else:
+            text, colour, ic = "No proof record for this file", "amber", "warning"
+        c.rect(0, bar - 24, W, bar, (0, 0, 0))
+        c.icon(10, bar - 21, ic, 16, fill=colour)
+        c.text(32, bar - 19, text, 10.5, fill=(230, 230, 230), max_w=W - 44)
 
     # ---- taps ------------------------------------------------------------------------------
 
@@ -177,6 +198,9 @@ class App:
         elif what == "open" and ss:
             self.session = ss[a[1]]["rel"]
             self.files = session_files(self.vault(), self.session)
+            self.proof = session_proof(self.vault(), self.session)
+            self.card = ss[a[1]]["card"]
+            self.copied_at = ss[a[1]]["at"]
             self.page = 0
             self.mode = "grid"
         elif what == "owner":

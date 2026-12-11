@@ -152,3 +152,30 @@ def sessions(vault):
         })
     out.sort(key=lambda x: x["name"], reverse=True)
     return out
+
+
+def session_proof(vault, rel):
+    """What the backup recorded for each photo of a session: {name: hash}, {name: damaged record}."""
+    base = os.path.join(vault, rel, ".offload")
+    hashes, damaged = {}, {}
+    try:
+        with open(os.path.join(base, "manifest.xxh128"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if "  " in line and not line.startswith("\\"):
+                    h, name = line.split("  ", 1)
+                    hashes[name] = h
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(base, "damaged.jsonl"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("file"):
+                    damaged[d["file"]] = d
+    except OSError:
+        pass
+    return hashes, damaged

@@ -359,3 +359,22 @@ def test_menu_lists_places_once_and_history_pages_stop_at_the_ends(tmp_path, vau
     sh.render()
     assert app.day == "2025-12-09"
 
+
+
+def test_viewer_shows_what_the_backup_recorded(tmp_path, vault):
+    import json as _json
+    sh = make_shell(tmp_path)
+    sh.update(fixtures.scenarios(vault)["S01-home"])
+    sh.open_app("photos")
+    sh.act(("app", "open", 0))
+    app = sh.apps["photos"].instance
+    hashes, damaged = app.proof
+    assert set(app.files) <= set(hashes) and not damaged
+    off = os.path.join(vault, app.session, ".offload", "damaged.jsonl")
+    with open(off, "a") as f:
+        f.write(_json.dumps({"file": app.files[0], "recorded": "a", "found": "b", "at": 1765300000}) + "\n")
+    sh.act(("app", "sessions"))
+    sh.act(("app", "open", 0))
+    assert app.files[0] in app.proof[1]
+    sh.act(("app", "view", 0))
+    sh.render()
