@@ -101,9 +101,10 @@ class App:
         y = 124
         for u in users[:3]:
             on = u == s["owner"]
-            c.rect(RX0 + 6, y, RX1 - 6, y + 24, "blue" if on else "btn", r=8, outline=None if on else "btn_line")
-            c.icon(RX0 + 12, y + 3, "check" if on else "person", 16)
-            c.text(RX0 + 34, y + 5, u, 11.5, "SemiBold", max_w=RX1 - RX0 - 46)
+            c.rect(RX0 + 6, y, RX1 - 6, y + 24, "sel" if on else "btn", r=8, outline=None if on else "btn_line")
+            fg = "dark" if on else "text"
+            c.icon(RX0 + 12, y + 3, "check" if on else "person", 16, fill=fg)
+            c.text(RX0 + 34, y + 5, u, 11.5, "SemiBold", fill=fg, max_w=RX1 - RX0 - 46)
             c.tap(RX0 + 6, y, RX1 - 6, y + 24, ("app", "owner", s["rel"], u))
             y += 28
 

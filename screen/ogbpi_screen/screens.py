@@ -215,12 +215,12 @@ def s03_question(ctx, q):
     sug = q.get("suggest")
     armed = ctx.armed == f"vault:{q['id']}"
     kit.button(c, 70, 132, "card", "Camera card", "Back it up · tap",
-               fill="blue" if sug == "CameraCard" else "btn",
+               fill="sel" if sug == "CameraCard" else "btn",
                subcol=(220, 232, 255) if sug == "CameraCard" else "muted",
                action=("answer", q["id"], "camera"))
     kit.button(c, 140, 202, "vault", "Tap again" if armed else "Vault",
                "Writes · double-tap" if not armed else "Writes to this disk",
-               fill="amber" if armed else ("blue" if sug == "Vault" else "btn"),
+               fill="amber" if armed else ("sel" if sug == "Vault" else "btn"),
                fg="dark" if armed else "text", subcol="dark" if armed else "muted",
                action=("arm", f"vault:{q['id']}"))
     kit.nav(c, "Home", armed=ctx.armed)
@@ -252,12 +252,13 @@ def owner_picker(ctx, c, session, y0=50):
         x0 = RX0 + 6 + (i % cols) * (w + gap)
         ry = y + (i // cols) * (h + gap)
         sel = name == owner
-        c.rect(x0, ry, x0 + w, ry + h, "blue" if sel else "btn", r=10, outline=None if sel else "btn_line")
+        c.rect(x0, ry, x0 + w, ry + h, "sel" if sel else "btn", r=10, outline=None if sel else "btn_line")
+        fg = "dark" if sel else "text"
         if cols == 1:
-            c.icon(x0 + 12, ry + (h - 20) / 2, "check" if sel else "person", 20)
-            c.text(x0 + 38, ry + (h - 17) / 2, name, size, "SemiBold", max_w=w - 46)
+            c.icon(x0 + 12, ry + (h - 20) / 2, "check" if sel else "person", 20, fill=fg)
+            c.text(x0 + 38, ry + (h - 17) / 2, name, size, "SemiBold", fill=fg, max_w=w - 46)
         else:
-            c.text(x0 + w / 2, ry + (h - 15) / 2, name, size, "SemiBold", max_w=w - 10, anchor="ma")
+            c.text(x0 + w / 2, ry + (h - 15) / 2, name, size, "SemiBold", fill=fg, max_w=w - 10, anchor="ma")
         if session:
             c.tap(x0, ry, x0 + w, ry + h, ("owner", session, name))
     y += rows * (h + gap)
@@ -357,11 +358,11 @@ def s07_verified(ctx, last):
     rv = last.get("reverify")
     c = shell(ctx)
     kit.panes(c, bg="green_bg", left="green_pane", right="green_pane")
-    kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="green")
-    c.icon(20, 72, "check", 26, fill="green")
+    kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="text")
+    c.icon(20, 72, "check", 26, fill="text")
     empty = not rv and (o.get("files_on_card") == 0)
     c.text(52, 72, "Re-verified" if rv else ("Card is empty" if empty else "Verified"), 22, "Bold")
-    c.text(20, 104, "Nothing on it to back up" if empty else "SAFE TO FORMAT", 15, "Bold", fill="green")
+    c.text(20, 104, "Nothing on it to back up" if empty else "SAFE TO FORMAT", 15, "Bold", fill="text")
     if rv:
         rows = [("Checked", f"{rv.get('checked')} files · {gb(rv.get('bytes'))}"),
                 ("Matched", f"{rv.get('matched')} card = vault = record"),
@@ -399,10 +400,10 @@ def s08_failed(ctx, last):
     rv = last.get("reverify") or {}
     c = shell(ctx)
     kit.panes(c, bg="red_bg", left="red_pane", right="red_pane")
-    kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="red")
-    c.icon(20, 72, "error", 26, fill="red")
+    kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="text")
+    c.icon(20, 72, "error", 26, fill="text")
     c.text(52, 72, "Re-verify failed" if rv else "Failed", 22, "Bold")
-    c.text(20, 104, "DO NOT FORMAT", 15, "Bold", fill="red")
+    c.text(20, 104, "DO NOT FORMAT", 15, "Bold", fill="text")
     if rv:
         names = (rv.get("vault_differs") or []) + (rv.get("both_differ") or []) + \
                 (rv.get("unreadable") or []) + (rv.get("vault_missing") or [])
@@ -444,10 +445,10 @@ def s09_vault_full(ctx, last):
     needs, has = (gb(nb), gb(hb)) if m else ("?", "?")
     c = shell(ctx)
     kit.panes(c, bg="red_bg", left="red_pane", right="red_pane")
-    kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="red")
-    c.icon(20, 72, "vault", 26, fill="red")
+    kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="text")
+    c.icon(20, 72, "vault", 26, fill="text")
     c.text(52, 72, "Vault full", 22, "Bold")
-    c.text(20, 104, "NOTHING WRITTEN", 15, "Bold", fill="red")
+    c.text(20, 104, "NOTHING WRITTEN", 15, "Bold", fill="text")
     reserve = (st.get("settings") or {}).get("vault_reserve_gb", 10)
     kit.stat_grid(c, 134, [(needs, "card needs"), (has, "vault has"), (f"{reserve} GB", "kept free")], key_col="red_soft")
     vault_bar(c, st, 190, colour="red")
@@ -466,10 +467,10 @@ def s_note(ctx, last):
     """A finished run with no verdict (re-verify with new files, or incomplete)."""
     c = shell(ctx)
     kit.panes(c, bg="amber_bg", left="amber_pane", right="amber_pane")
-    kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="amber")
-    c.icon(20, 72, "warning", 26, fill="amber")
+    kit.card_header(c, 50, last.get("label"), short_id(last.get("card_id")), colour="text")
+    c.icon(20, 72, "warning", 26, fill="text")
     c.text(52, 72, "Not finished", 22, "Bold")
-    c.text(20, 104, "NOT YET SAFE TO FORMAT", 15, "Bold", fill="amber")
+    c.text(20, 104, "NOT YET SAFE TO FORMAT", 15, "Bold", fill="text")
     c.text(20, 134, last.get("refused") or "", 11.5, fill="amber_soft", max_w=SPLIT - 34)
     c.text(RX0 + 14, 60, "Re-insert the card", 12, "Bold")
     c.text(RX0 + 14, 78, "to run a backup", 12, "Bold")

@@ -37,19 +37,22 @@ I = {  # Material Icons code points
 }
 
 P = {  # palette
-    "bg": (12, 15, 20), "surface": (24, 29, 37), "surface2": (34, 41, 52),
-    "line": (52, 61, 75), "text": (240, 244, 248), "muted": (139, 150, 168),
-    "blue": (59, 130, 246), "blue_bg": (14, 34, 66),
-    # Anything you can tap: blue-slate with a light edge. Nothing else uses these.
-    "btn": (34, 56, 96), "btn_line": (92, 132, 200),
-    "amber": (245, 158, 11), "amber_bg": (66, 44, 6),
-    "green": (34, 197, 94), "green_bg": (8, 74, 40),
-    "red": (239, 68, 68), "red_bg": (96, 16, 20),
-    "dark": (12, 15, 20),
+    # Made for daylight: black background, pure white text, saturated colours.
+    "bg": (0, 0, 0), "surface": (26, 30, 38), "surface2": (52, 58, 70),
+    "line": (100, 110, 126), "text": (255, 255, 255), "muted": (196, 205, 218),
+    "blue": (90, 165, 255), "blue_bg": (18, 62, 140),
+    # Anything you can tap: vivid blue with a bright edge. Nothing else uses these.
+    "btn": (0, 96, 230), "btn_line": (150, 200, 255),
+    # Where you are / what's chosen: white, dark text.
+    "sel": (255, 255, 255), "sel_muted": (60, 70, 85),
+    "amber": (255, 180, 0), "amber_bg": (120, 76, 0),
+    "green": (40, 230, 110), "green_bg": (0, 120, 56),
+    "red": (255, 72, 72), "red_bg": (150, 20, 26),
+    "dark": (0, 0, 0),
     # tinted panes and muted text on coloured screens
-    "green_pane": (10, 96, 52), "green_soft": (150, 210, 170),
-    "amber_pane": (84, 58, 10), "amber_soft": (235, 210, 160),
-    "red_pane": (110, 22, 26), "red_soft": (255, 205, 205), "red_row": (140, 32, 36),
+    "green_pane": (0, 130, 64), "green_soft": (200, 245, 215),
+    "amber_pane": (130, 86, 0), "amber_soft": (255, 232, 180),
+    "red_pane": (160, 24, 30), "red_soft": (255, 220, 220), "red_row": (190, 40, 46),
 }
 
 
@@ -197,9 +200,9 @@ def nav(c, active="Home", locked=False, armed=None):
         is_locked = locked and label in ("Photos", "Menu")
         here = (label == "Power" and armed == "power")
         cur = label == active and not locked
-        fill = "amber" if here else ("blue" if cur else ("surface2" if is_locked else "btn"))
+        fill = "amber" if here else ("sel" if cur else ("surface2" if is_locked else "btn"))
         c.rect(x0, y0, x0 + bw, y0 + bh, fill, r=12, outline="btn_line" if fill == "btn" else None)
-        fc = "dark" if here else ("muted" if is_locked else "text")
+        fc = "dark" if here or cur else ("muted" if is_locked else "text")
         cx = x0 + bw / 2
         c.icon(cx, y0 + 6, "lock" if is_locked else ic, 20, fill=fc, anchor="ma")
         c.text(cx, y0 + 29, "Tap again" if here else label, 10.5, "SemiBold", fill=fc, anchor="ma")
@@ -218,6 +221,8 @@ def title(c, kicker, big, sub=None, colr="text", kcol="muted"):
 def button(c, y0, y1, ic, label, sub=None, fill="btn", fg="text", subcol="muted", action=None):
     if fill == "btn" and action is None:
         fill = "surface2"  # not tappable: doesn't look like a button
+    if fill in ("sel", "amber") and fg == "text":
+        fg, subcol = "dark", "sel_muted"
     c.rect(RX0 + 6, y0, RX1 - 6, y1, fill, r=12, outline="btn_line" if fill == "btn" else None)
     c.icon(RX0 + 16, y0 + 9, ic, 18, fill=fg)
     c.text(RX0 + 40, y0 + 10, label, 12.5, "SemiBold", fill=fg, max_w=RX1 - RX0 - 52)
