@@ -145,19 +145,21 @@ class App:
         else:
             c.text(W / 2, 140, "No preview for this file" if os.path.exists(path) else "File not on the vault",
                    14, "SemiBold", fill="muted", anchor="ma")
-        c.rect(0, H - 34, W, H, (0, 0, 0))
+        # Bottom bar: name and time, then ‹ n / N ›. Nothing is ever drawn over it.
+        bar = H - 44
+        c.rect(0, bar, W, H, (0, 0, 0))
         when = time.strftime("%H:%M", time.localtime(os.stat(path).st_mtime)) if os.path.exists(path) else ""
-        c.text(12, H - 25, f"{os.path.basename(name)} · {when}", 11.5, fill=(220, 220, 220), max_w=W - 120)
-        c.text(W - 12, H - 25, f"{self.index + 1} / {len(self.files)}", 11.5, "SemiBold", anchor="ra")
-        # Tap the left or right half for the previous / next photo; the arrows show it.
-        # Back to the grid only with the button at the top left.
+        c.text(12, bar + 15, f"{os.path.basename(name)} · {when}", 11.5, fill=(220, 220, 220), max_w=W - 190)
         n = len(self.files)
-        c.tap(0, 60, W / 2, H - 34, ("app", "step", -1))
-        c.tap(W / 2, 60, W, H - 34, ("app", "step", 1))
+        c.text(W - 76, bar + 15, f"{self.index + 1} / {n}", 11.5, "SemiBold", anchor="ma")
+        # Tapping the left or right half of the photo also steps (not where the details panel is).
+        c.tap(0, 60, W / 2, bar, ("app", "step", -1))
+        c.tap(W / 2, 60, W, bar, ("app", "step", 1))
         if n > 1:
-            for x, ic in ((8, "back"), (W - 250 if self.info else W - 50, "next")):
-                c.rect(x, H / 2 - 38, x + 42, H / 2 + 4, "btn", r=21, outline="btn_line")
-                c.icon(x + 9, H / 2 - 29, ic, 24)
+            for x, ic, d in ((W - 160, "back", -1), (W - 50, "next", 1)):
+                c.rect(x, bar + 6, x + 42, bar + 38, "btn", r=10, outline="btn_line")
+                c.icon(x + 9, bar + 10, ic, 24)
+                c.tap(x - 4, bar, x + 46, H, ("app", "step", d))
         if self.info:
             self.draw_info(c, path)
         c.rect(W - 52, 8, W - 8, 44, "sel" if self.info else "btn", r=12, outline=None if self.info else "btn_line")
@@ -181,14 +183,14 @@ class App:
                 ("Size", f"{size:.1f} MB" if size is not None else None)]
         rows = [(k, v) for k, v in rows if v]
         x0, y0 = W - 200, 56
-        c.rect(x0, y0, W - 8, y0 + 14 + len(rows) * 30, (0, 0, 0), r=12)
+        c.rect(x0, y0, W - 8, y0 + 14 + len(rows) * 28, (0, 0, 0), r=12)
         for i, (k, v) in enumerate(rows):
-            y = y0 + 8 + i * 30
+            y = y0 + 7 + i * 28
             c.text(x0 + 12, y, k, 9.5, fill="muted")
             c.text(x0 + 12, y + 12, v, 11, "SemiBold", max_w=200 - 24)
         if not m:
-            c.text(x0 + 12, y0 + 14 + len(rows) * 30, "No camera details in this file", 9.5, fill="muted")
-        c.tap(x0, y0, W - 8, y0 + 14 + len(rows) * 30, ("app", "noop"))
+            c.text(x0 + 12, y0 + 14 + len(rows) * 28, "No camera details in this file", 9.5, fill="muted")
+        c.tap(x0, y0, W - 8, y0 + 14 + len(rows) * 28, ("app", "noop"))
 
     # ---- taps ------------------------------------------------------------------------------
 
