@@ -128,9 +128,10 @@ class App:
                 c.text(x + tw / 2, y + 15, os.path.splitext(name)[1][1:4].upper(), 9, fill="muted", anchor="ma")
             c.tap(x, y, x + tw, y + th, ("app", "view", self.page * GRID + k))
         c.text(20, 268, f"Page {self.page + 1} of {pages}", 10.5, fill="muted")
-        kit.button(c, 50, 92, "back", "Prev page", action=("app", "gpage", -1))
-        kit.button(c, 98, 140, "next", "Next page", action=("app", "gpage", 1))
-        kit.button(c, 146, 188, "back", "Sessions", action=("app", "sessions"))
+        kit.button(c, 50, 92, "back", "Sessions", action=("app", "sessions"))
+        if pages > 1:
+            kit.button(c, 98, 140, "up", "Prev page", action=("app", "gpage", -1) if self.page > 0 else None)
+            kit.button(c, 146, 188, "down", "Next page", action=("app", "gpage", 1) if self.page < pages - 1 else None)
 
     def draw_viewer(self, c):
         vp = self.vault()
@@ -146,12 +147,19 @@ class App:
         when = time.strftime("%H:%M", time.localtime(os.stat(path).st_mtime)) if os.path.exists(path) else ""
         c.text(12, H - 25, f"{os.path.basename(name)} · {when}", 11.5, fill=(220, 220, 220), max_w=W - 120)
         c.text(W - 12, H - 25, f"{self.index + 1} / {len(self.files)}", 11.5, "SemiBold", anchor="ra")
-        c.tap(0, 0, W / 3, H - 34, ("app", "step", -1))
-        c.tap(2 * W / 3, 0, W, H - 34, ("app", "step", 1))
-        c.tap(W / 3, 0, 2 * W / 3, H, ("app", "grid"))
-        c.rect(8, 8, 42, 42, (0, 0, 0), r=12)
-        c.icon(14, 12, "back", 24)
-        c.tap(0, 0, 60, 60, ("app", "grid"))
+        # Tap the left or right half for the previous / next photo; the arrows show it.
+        # Back to the grid only with the button at the top left.
+        n = len(self.files)
+        c.tap(0, 60, W / 2, H - 34, ("app", "step", -1))
+        c.tap(W / 2, 60, W, H - 34, ("app", "step", 1))
+        if n > 1:
+            for x, ic in ((8, "back"), (W - 50, "next")):
+                c.rect(x, H / 2 - 38, x + 42, H / 2 + 4, "btn", r=21, outline="btn_line")
+                c.icon(x + 9, H / 2 - 29, ic, 24)
+        c.rect(8, 8, 96, 44, "btn", r=12, outline="btn_line")
+        c.icon(12, 14, "back", 22)
+        c.text(34, 17, "Grid", 12.5, "SemiBold")
+        c.tap(0, 0, 110, 56, ("app", "grid"))
 
     # ---- taps ------------------------------------------------------------------------------
 

@@ -220,7 +220,7 @@ def title(c, kicker, big, sub=None, colr="text", kcol="muted"):
 
 def button(c, y0, y1, ic, label, sub=None, fill="btn", fg="text", subcol="muted", action=None):
     if fill == "btn" and action is None:
-        fill = "surface2"  # not tappable: doesn't look like a button
+        fill, fg = "surface2", "muted"  # not tappable: doesn't look like a button
     if fill in ("sel", "amber") and fg == "text":
         fg, subcol = "dark", "sel_muted"
     c.rect(RX0 + 6, y0, RX1 - 6, y1, fill, r=12, outline="btn_line" if fill == "btn" else None)
@@ -232,20 +232,34 @@ def button(c, y0, y1, ic, label, sub=None, fill="btn", fg="text", subcol="muted"
         c.tap(RX0 + 6, y0, RX1 - 6, y1, action)
 
 
+def nav_row(c, y, ic, label, value, action, h=34, x0=16, x1=SPLIT - 10, value_col="muted"):
+    """A row that opens something: icon, name, a live value, chevron. Blue like every tappable thing."""
+    c.rect(x0, y, x1, y + h, "btn", r=10, outline="btn_line")
+    c.icon(x0 + 10, y + (h - 18) / 2, ic if ic in I else "info", 18)
+    c.text(x0 + 36, y + (h - 15) / 2, label, 12.5, "SemiBold", max_w=110)
+    c.text(x1 - 26, y + (h - 13) / 2, value, 11, fill=value_col, anchor="ra", max_w=x1 - x0 - 160)
+    c.icon(x1 - 22, y + (h - 18) / 2, "next", 18)
+    c.tap(x0, y, x1, y + h, action)
+
+
 def row_list(c, y, rows, x0=20, x1=SPLIT - 14, step=30, sel=None):
     """rows: (left, right, colour or None, action or None)."""
     for i, row in enumerate(rows):
         a, b, dot = row[:3]
         action = row[3] if len(row) > 3 else None
         yy = y + i * step
+        fg, mut = "text", "muted"
         if i == sel:
-            c.rect(14, yy - 5, SPLIT - 8, yy + step - 7, "blue_bg", r=8)
+            c.rect(14, yy - 5, SPLIT - 8, yy + step - 7, "sel", r=8)
+            fg, mut = "dark", "sel_muted"
+        elif action:  # tappable: blue, like every button
+            c.rect(14, yy - 5, SPLIT - 8, yy + step - 7, "btn", r=8, outline="btn_line")
         if dot:
-            c.rect(x0, yy + 3, x0 + 8, yy + 11, dot, r=4)
+            c.rect(x0, yy + 3, x0 + 8, yy + 11, dot, r=4, outline="dark" if i == sel else None)
         lx = x0 + (14 if dot else 0)
         rw = c.width(b, 11)
-        c.text(lx, yy, a, 12, "SemiBold", max_w=x1 - lx - rw - 8)
-        c.text(x1, yy, b, 11, fill="muted", anchor="ra")
+        c.text(lx, yy, a, 12, "SemiBold", fill=fg, max_w=x1 - lx - rw - 8)
+        c.text(x1, yy, b, 11, fill=mut, anchor="ra")
         if action:
             c.tap(14, yy - 5, SPLIT - 8, yy + step - 7, action)
 

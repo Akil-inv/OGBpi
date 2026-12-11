@@ -110,7 +110,7 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 | S18 | **System** | CPU temperature and trend, slowing-down-to-cool flag, power dips, fan, card read and vault write MB/s vs expected, USB link mode, uptime | Nav | Temperature, speed gauges |
 | S19 | **Location** (later, with geotag) | Session/sighting location and source (camera GPS, track, place list) | Pick place, fix clock offset, re-match | none |
 | S20 | **Menu** | List of every screen | Open any | none |
-| S21 | **Settings (view only)** | Current settings and users | none (editing is on the config page) | none |
+| S21 | **Settings (view only)** | Part of System (S18): current settings on its right side | none (editing is on the config page) | none |
 | — | **Config page** (web, SSH only, not the screen) | Users (add, rename, remove), settings | Save through `fo-ctl` checks | none |
 | — | **PhotoVault on TV** (later, P2) | Full-screen browser on HDMI over Tailscale | TV remote / phone | none |
 

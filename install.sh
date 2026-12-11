@@ -85,6 +85,7 @@ cp -a "$REPO/screen/ogbpi_screen" "$OPT/screen.new/"
 if [ -d "$OPT/screen/ogbpi_screen/apps" ]; then
   for a in "$OPT/screen/ogbpi_screen/apps"/*; do
     n=$(basename "$a")
+    case "$n" in settings) continue ;; esac  # built-in apps that were retired (Settings is in System now)
     [ -e "$OPT/screen.new/ogbpi_screen/apps/$n" ] || cp -a "$a" "$OPT/screen.new/ogbpi_screen/apps/"
   done
 fi

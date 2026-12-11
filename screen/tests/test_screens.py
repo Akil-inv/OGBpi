@@ -159,9 +159,13 @@ def test_photos_browse(tmp_path, vault):
     app = sh.apps["photos"].instance
     assert app.mode == "viewer"
     sh.render()
-    sh.tap(470, 100)
+    sh.tap(470, 160)  # right half: next
     assert app.index == 1
-    sh.tap(240, 160)
+    sh.render()
+    sh.tap(100, 160)  # left half: previous
+    assert app.index == 0 and app.mode == "viewer"
+    sh.render()
+    sh.tap(40, 25)  # Grid button
     assert app.mode == "grid"
     # A file that left the vault is not drawn.
     os.remove(os.path.join(vault, app.session, app.files[2]))
@@ -327,3 +331,30 @@ def test_in_field_refused_from_the_mirror_allowed_on_the_rig(tmp_path):
         sh.tap(fx, 15)
         sh.render()
     assert ("infield", {"mode": "on"}) in gate.calls
+
+
+def test_menu_lists_places_once_and_history_pages_stop_at_the_ends(tmp_path, vault):
+    sh = make_shell(tmp_path)
+    st = fixtures.scenarios(vault)["S01-home"]
+    day = 24 * 3600
+    st = dict(st, history=[{"at": 1765300000 - i * day, "kind": "backup", "label": "CARD", "copied": 10,
+                            "result": "verified"} for i in range(12)])
+    sh.update(st)
+    sh.view = "menu"
+    c = sh.render()
+    opened = [t[4] for t in c.taps if t[4][0] == "open"]
+    assert ("open", "photos") not in opened and ("open", "settings") not in opened
+    sh.open_app("history")
+    app = sh.apps["history"].instance
+    sh.render()
+    assert app.day is None
+    sh.act(("app", "page", -1))  # Prev on page 1 is off
+    sh.render()
+    assert app.page == 0
+    for _ in range(5):
+        sh.act(("app", "page", 1))
+        sh.render()
+    assert app.page == 2  # 12 days, 5 a page: stops at the last
+    sh.act(("app", "day", "2025-12-09"))
+    sh.render()
+    assert app.day == "2025-12-09"

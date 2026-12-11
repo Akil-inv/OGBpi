@@ -20,7 +20,7 @@ except ImportError:  # Python < 3.11
     tomllib = None
 
 from . import kit, screens
-from .kit import RX0, RX1, Canvas
+from .kit import RX0, RX1, SPLIT, Canvas
 from .model import clock as real_clock
 from .model import session_files
 
@@ -360,44 +360,42 @@ class Shell:
         return c
 
     def menu(self, ctx):
+        """Left: places to go, each with its live state. Right: the two actions. No duplicates of the nav."""
         st = ctx.status
         c = screens.shell(ctx)
         kit.panes(c)
         c.text(20, 50, "MENU", 11, "Bold", fill="muted")
         n_alerts = screens.alert_count(ctx)
-        card_in = bool(st.get("cards")) and st.get("vault") and not st.get("run")
-        flight_on = bool((st.get("flight") or {}).get("on"))
-        items = []
-        for name in ("photos", "history", "alerts", "system", "settings"):
-            slot = self.apps.get(name)
-            if slot and slot.menu:
-                label = slot.title + (f"  {n_alerts}" if name == "alerts" and n_alerts else "")
-                items.append((slot.icon, label, ("open", name), slot.usable))
-        items.append(("replay", "Re-verify", ("reverify",), card_in))
-        items.append(("flight", "Flight " + ("on" if flight_on else "off"), ("arm", "flight"), True))
+        sysd = st.get("system") or {}
+        t = sysd.get("temp_c")
+        slowing = bool((sysd.get("throttled") or 0) & 0x4)
+        start = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        today = [h for h in (st.get("history") or []) if h.get("at", 0) >= start and h.get("kind") == "backup"]
+        values = {
+            "alerts": (f"{n_alerts} to look at" if n_alerts else "All clear", "amber" if n_alerts else "muted"),
+            "history": (f"Today: {len(today)} card{'s' if len(today) != 1 else ''}", "muted"),
+            "system": ((f"{t:.0f} °C · " if t is not None else "") + ("slowing" if slowing else "OK"),
+                       "red" if slowing else "muted"),
+        }
+        y = 66
         for slot in self.apps.values():
-            if slot.menu and slot.name not in ("photos", "history", "alerts", "system", "settings"):
-                items.append((slot.icon if slot.icon in kit.I else "info", slot.title, ("open", slot.name), slot.usable))
-        for i, (ic, t, action, ok) in enumerate(items[:10]):
-            x = 16 + (i % 2) * 138
-            y = 66 + (i // 2) * 46
-            c.rect(x, y, x + 130, y + 40, "btn" if ok else "surface2", r=10, outline="btn_line" if ok else None)
-            c.icon(x + 10, y + 10, ic if ic in kit.I else "info", 18, fill="text" if ok else "muted")
-            c.text(x + 36, y + 12, t, 12, "SemiBold", fill="text" if ok else "muted", max_w=90)
-            if ok:
-                c.tap(x, y, x + 130, y + 40, action)
-        if not card_in:
-            c.text(20, 290, "Re-verify needs the card in", 10, fill="muted")
-        c.text(RX0 + 12, 50, "Apps", 11, "SemiBold", fill="muted")
-        y = 68
-        for slot in list(self.apps.values())[:7]:
-            state = "OK" if slot.usable and slot.instance else ("not loaded" if slot.usable else
-                                                                  (slot.disabled or slot.error or ""))
-            c.text(RX0 + 12, y, f"{slot.title} {slot.version} · {state}", 10.5,
-                   fill="text" if slot.usable else "muted", max_w=RX1 - RX0 - 20)
-            y += 18
-        c.icon(RX0 + 12, y + 8, "info", 15, fill="muted")
-        c.text(RX0 + 32, y + 9, f"About · v{__version__}", 10.5, fill="muted")
+            if not slot.menu or slot.name == "photos" or not slot.usable:
+                continue
+            val, col = values.get(slot.name, ("", "muted"))
+            kit.nav_row(c, y, slot.icon, slot.title, val, ("open", slot.name), value_col=col)
+            y += 40
+        broken = [s.title for s in self.apps.values() if not s.usable]
+        foot = f"OGBpi v{__version__}" + (f" · {', '.join(broken)} off" if broken else "")
+        c.text(20, 290, foot, 10, fill="amber" if broken else "muted", max_w=SPLIT - 34)
+        # Actions
+        card_in = bool(st.get("cards")) and st.get("vault") and not st.get("run")
+        kit.button(c, 46, 98, "replay", "Re-verify card", "Card is in · tap" if card_in else "Needs the card in",
+                   action=("reverify",) if card_in else None)
+        flight_on = bool((st.get("flight") or {}).get("on"))
+        armed = ctx.armed == "flight"
+        kit.button(c, 106, 158, "flight", "Tap again" if armed else ("Flight on" if flight_on else "Flight off"),
+                   f"Tap twice to turn {'off' if flight_on else 'on'}", fill="amber" if armed else "btn",
+                   action=("arm", "flight"))
         kit.nav(c, "Menu", armed=ctx.armed)
         return c
 

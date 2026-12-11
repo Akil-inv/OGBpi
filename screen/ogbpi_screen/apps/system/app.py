@@ -1,4 +1,4 @@
-"""System (S18): temperature, slowing down to cool, power dips, speeds, rig facts."""
+"""System (S18 + S21): health on the left, the rig's settings on the right (view only)."""
 
 from ogbpi_screen import kit
 from ogbpi_screen.kit import RX0, RX1
@@ -42,16 +42,21 @@ class App:
         c.text(20, 252, f"{dips} · up {up // 3600} h {up % 3600 // 60} min", 11, fill="muted")
         if thr is not None:
             c.text(20, 270, f"Pi power flags 0x{thr:x}" + (" (all fine)" if thr == 0 else ""), 10.5, fill="muted")
-        c.text(RX0 + 12, 50, "Rig", 11, "SemiBold", fill="muted")
-        flight = (st.get("flight") or {})
-        rows = [("Memory", f"{sysd.get('mem_used_mb', '?')} MB"),
+        c.text(20, 288, "Change settings on the config page", 10, fill="muted")
+        c.text(RX0 + 12, 48, "Settings", 11, "SemiBold", fill="muted")
+        s = st.get("settings") or {}
+        prof = st.get("profile") or {}
+        users = st.get("users") or []
+        rows = [("Profile", "Test bed" if prof.get("name") == "testbed" else "In field"),
+                ("Idle off", f"{s.get('idle_shutdown_min', '?')} min"),
+                ("Users", str(len(users))),
+                ("Reserve", f"{s.get('vault_reserve_gb', '?')} GB"),
+                ("Check", (s.get("vault_check_window") or "?")),
                 ("Boot card", f"{sysd.get('data_used_pct', '?')}% used"),
-                ("CPU mode", sysd.get("governor") or "?"),
-                ("Flight", ("on" if flight.get("on") else "off") +
-                 ("" if flight.get("confirmed", True) else " NOT confirmed"))]
+                ("Memory", f"{sysd.get('mem_used_mb', '?')} MB")]
         for i, (k, v) in enumerate(rows):
-            c.text(RX0 + 12, 70 + i * 24, k, 11, fill="muted")
-            c.text(RX1 - 12, 70 + i * 24, v, 11.5, "SemiBold", anchor="ra")
+            c.text(RX0 + 12, 66 + i * 20, k, 10.5, fill="muted")
+            c.text(RX1 - 12, 66 + i * 20, v, 11, "SemiBold", anchor="ra", max_w=90)
 
     def tap(self, a):
         pass

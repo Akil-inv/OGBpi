@@ -1,7 +1,0 @@
-name = "settings"
-title = "Settings"
-version = "1.0"
-icon = "settings"
-menu = true
-kit = 1
-commands = []
