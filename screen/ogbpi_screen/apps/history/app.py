@@ -1,4 +1,4 @@
-"""History (S13): the trip by day, then one day's runs (boot card record).
+"""History (S13): runs by day (the last 200 on the boot card), then one day's runs.
 
 A trip of two weeks is about three pages of days, so nothing is more than a few
 taps away. Prev and Next stop at the ends: no going round in circles.
@@ -44,7 +44,7 @@ class App:
         hist = sorted(self.api.status.get("history") or [], key=lambda h: h.get("at", 0), reverse=True)
         if self.day is None:
             days = self.days(hist)
-            kit.title(c, "HISTORY", "The trip", f"{len(days)} day{'s' if len(days) != 1 else ''} · "
+            kit.title(c, "HISTORY", "By day", f"{len(days)} day{'s' if len(days) != 1 else ''} · "
                                                  f"{sum(d['cards'] for _, d in days)} cards")
             items = days
         else:
