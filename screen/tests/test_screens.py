@@ -359,38 +359,3 @@ def test_menu_lists_places_once_and_history_pages_stop_at_the_ends(tmp_path, vau
     sh.render()
     assert app.day == "2025-12-09"
 
-
-def test_photo_details_from_jpeg_and_raw(tmp_path):
-    from PIL import Image
-    from ogbpi_screen import thumbs
-    ex = Image.Exif()
-    ex[0x010F], ex[0x0110] = "NIKON CORPORATION", "NIKON Z 8"
-    sub = ex.get_ifd(0x8769)
-    sub[0x829A], sub[0x829D], sub[0x8827], sub[0x920A] = 1 / 250, 2.8, 400, 50.0
-    jpg = str(tmp_path / "a.JPG")
-    Image.new("RGB", (60, 40)).save(jpg, "JPEG", exif=ex)
-    m = thumbs.meta(jpg)
-    assert (m["camera"], m["shutter"], m["aperture"], m["iso"], m["focal"]) == \
-        ("NIKON Z 8", "1/250 s", "f/2.8", "ISO 400", "50 mm")
-    nef = str(tmp_path / "a.NEF")
-    fixtures.tiny_nef(nef)
-    m = thumbs.meta(nef)
-    assert (m["camera"], m["shutter"], m["iso"], m["taken"]) == ("NIKON Z 8", "1/250 s", "ISO 400", "2026-12-10 08:18")
-    junk = str(tmp_path / "x.NEF")
-    open(junk, "wb").write(b"not a raw")
-    assert thumbs.meta(junk) == {}
-
-
-def test_viewer_info_panel_toggles(tmp_path, vault):
-    sh = make_shell(tmp_path)
-    sh.update(fixtures.scenarios(vault)["S01-home"])
-    sh.open_app("photos")
-    sh.act(("app", "open", 0))
-    sh.act(("app", "view", 0))
-    app = sh.apps["photos"].instance
-    sh.render()
-    sh.tap(460, 25)
-    assert app.info
-    sh.render()
-    sh.tap(400, 100)  # inside the panel: not a step
-    assert app.index == 0

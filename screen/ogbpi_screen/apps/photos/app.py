@@ -7,7 +7,7 @@ vault before it is drawn; previews are keyed by path, size and time.
 import os
 import time
 
-from ogbpi_screen import kit, thumbs
+from ogbpi_screen import kit
 from ogbpi_screen.kit import CX, RX0, RX1, SPLIT, H, W
 from ogbpi_screen.model import day_label, hm, session_files, sessions
 
@@ -25,8 +25,6 @@ class App:
         self.files = []
         self.index = 0
         self._cache = (None, 0, [])
-        self.info = False  # viewer: photo details shown
-        self._meta = {}
 
     # ---- data ----------------------------------------------------------------------
 
@@ -152,7 +150,7 @@ class App:
         c.text(12, bar + 15, f"{os.path.basename(name)} · {when}", 11.5, fill=(220, 220, 220), max_w=W - 190)
         n = len(self.files)
         c.text(W - 76, bar + 15, f"{self.index + 1} / {n}", 11.5, "SemiBold", anchor="ma")
-        # Tapping the left or right half of the photo also steps (not where the details panel is).
+        # Tapping the left or right half of the photo also steps.
         c.tap(0, 60, W / 2, bar, ("app", "step", -1))
         c.tap(W / 2, 60, W, bar, ("app", "step", 1))
         if n > 1:
@@ -160,37 +158,10 @@ class App:
                 c.rect(x, bar + 6, x + 42, bar + 38, "btn", r=10, outline="btn_line")
                 c.icon(x + 9, bar + 10, ic, 24)
                 c.tap(x - 4, bar, x + 46, H, ("app", "step", d))
-        if self.info:
-            self.draw_info(c, path)
-        c.rect(W - 52, 8, W - 8, 44, "sel" if self.info else "btn", r=12, outline=None if self.info else "btn_line")
-        c.icon(W - 41, 14, "close" if self.info else "info", 22, fill="dark" if self.info else "text")
-        c.tap(W - 64, 0, W, 56, ("app", "info"))
         c.rect(8, 8, 96, 44, "btn", r=12, outline="btn_line")
         c.icon(12, 14, "back", 22)
         c.text(34, 17, "Grid", 12.5, "SemiBold")
         c.tap(0, 0, 110, 56, ("app", "grid"))
-
-    def draw_info(self, c, path):
-        """Details on the right: what the camera recorded, then what the rig knows."""
-        if path not in self._meta:
-            self._meta = {path: thumbs.meta(path) if os.path.exists(path) else {}}
-        m = self._meta[path]
-        expo = " · ".join(v for v in (m.get("shutter"), m.get("aperture"), m.get("iso")) if v)
-        size = os.path.getsize(path) / 1e6 if os.path.exists(path) else None
-        rows = [("Camera", m.get("camera")), ("Lens", m.get("lens")), ("Exposure", expo),
-                ("Focal", m.get("focal")), ("Taken", m.get("taken")),
-                ("Owner", self.api.owner_of(self.session) or "Unassigned"),
-                ("Size", f"{size:.1f} MB" if size is not None else None)]
-        rows = [(k, v) for k, v in rows if v]
-        x0, y0 = W - 200, 56
-        c.rect(x0, y0, W - 8, y0 + 14 + len(rows) * 28, (0, 0, 0), r=12)
-        for i, (k, v) in enumerate(rows):
-            y = y0 + 7 + i * 28
-            c.text(x0 + 12, y, k, 9.5, fill="muted")
-            c.text(x0 + 12, y + 12, v, 11, "SemiBold", max_w=200 - 24)
-        if not m:
-            c.text(x0 + 12, y0 + 14 + len(rows) * 28, "No camera details in this file", 9.5, fill="muted")
-        c.tap(x0, y0, W - 8, y0 + 14 + len(rows) * 28, ("app", "noop"))
 
     # ---- taps ------------------------------------------------------------------------------
 
@@ -223,8 +194,6 @@ class App:
                 self.mode = "viewer"
         elif what == "step":
             self.index = (self.index + a[1]) % max(1, len(self.files))
-        elif what == "info":
-            self.info = not self.info
         elif what == "grid":
             self.page = self.index // GRID
             self.mode = "grid"
