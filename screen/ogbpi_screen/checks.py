@@ -1,0 +1,309 @@
+"""Shot checks, first pass: the light ones (docs/DECISIONS.md, Module 2).
+
+Reads the camera's own data with exiftool, never decodes a photo. Per session:
+  - manual focus: photos the camera recorded in manual focus
+  - JPEG only: the camera was set to JPEG without RAW (from the camera's Quality
+    setting, never guessed from missing files: one slot may hold the RAWs)
+  - camera clock ahead: photos dated after the backup (only when the rig's clock
+    is trusted; a clock that is behind can't be told from photos taken earlier)
+  - bursts: 3 or more frames less than a second apart
+  - frame numbers per camera, so gaps between cards can be found
+Across sessions: a gap between the last frame of one card and the first of the
+next from the same camera ("a card not backed up?"). Card health and the space
+forecast come from the run history (no photo is read for them).
+
+Runs as its own low-priority process, started by the screen when nothing is
+copying and stopped when a card goes in:
+    python3 -m ogbpi_screen.checks VAULT_PATH OUT_DIR [--clock-ok]
+Reads the vault only. Results: OUT_DIR/<session folder>.json on the boot card.
+A failure here never changes green / red.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+from .model import session_files
+
+VERSION = 1
+BURST_GAP_S = 1.0
+BURST_MIN = 3
+CLOCK_AHEAD_S = 600
+BATCH = 200
+EXIF_TAGS = ["-Model", "-SerialNumber", "-FocusMode", "-Quality", "-DateTimeOriginal", "-SubSecTimeOriginal"]
+FRAME = re.compile(r"(\d{4})$")
+FOLDER = re.compile(r"^(\d{3})")
+
+
+# ---- reading ----------------------------------------------------------------------------
+
+def exiftool(paths):
+    """{path: tags} for the files, read in batches. Raises OSError if exiftool is missing."""
+    out = {}
+    for i in range(0, len(paths), BATCH):
+        part = paths[i:i + BATCH]
+        r = subprocess.run(["exiftool", "-j", "-fast", "-q", "-q", *EXIF_TAGS, *part],
+                           capture_output=True, timeout=600)
+        try:
+            rows = json.loads(r.stdout.decode("utf-8", "replace") or "[]")
+        except ValueError:
+            rows = []
+        for row in rows:
+            out[row.get("SourceFile")] = row
+    return out
+
+
+def frame_key(rel):
+    """DCIM/100NCZ_8/DSC_3458.NEF -> 1003458 (folder number, then file number), or None."""
+    parts = rel.replace("\\", "/").split("/")
+    m = FRAME.search(os.path.splitext(parts[-1])[0])
+    if not m:
+        return None
+    f = FOLDER.match(parts[-2]) if len(parts) > 1 else None
+    return (int(f.group(1)) if f else 0) * 10000 + int(m.group(1))
+
+
+def taken_at(tags):
+    """DateTimeOriginal (+ sub-seconds) as seconds, in the rig's local time, or None."""
+    s = str(tags.get("DateTimeOriginal") or "")
+    try:
+        t = time.mktime(time.strptime(s[:19], "%Y:%m:%d %H:%M:%S"))
+    except ValueError:
+        return None
+    sub = str(tags.get("SubSecTimeOriginal") or "")
+    if sub.isdigit():
+        t += float("0." + sub)
+    return t
+
+
+# ---- one session --------------------------------------------------------------------------
+
+def check_session(files, tags, copied_at, clock_ok):
+    """files: names in the session (card order); tags: {name: exiftool row}."""
+    manual, jpeg_only, frames, times = [], [], {}, []
+    cameras = {}
+    newest = None
+    for name in files:
+        t = tags.get(name) or {}
+        cam = " ".join(str(t.get(k) or "") for k in ("Model", "SerialNumber")).strip() or "camera"
+        cameras[cam] = cameras.get(cam, 0) + 1
+        focus = str(t.get("FocusMode") or "").strip().lower()
+        if focus in ("manual", "mf") or focus.startswith("manual"):
+            manual.append(name)
+        q = str(t.get("Quality") or "").strip().lower()
+        ext = os.path.splitext(name)[1].lower()
+        if q and "raw" not in q and ext in (".jpg", ".jpeg"):
+            jpeg_only.append(name)
+        k = frame_key(name)
+        if k is not None:
+            frames.setdefault(cam, []).append(k)
+        ts = taken_at(t)
+        if ts is not None:
+            times.append((ts, name))
+            newest = ts if newest is None else max(newest, ts)
+    # Bursts: runs of frames less than a second apart (RAW+JPEG pairs count once).
+    seen, bursts, run = set(), [], []
+    for ts, name in sorted(times):
+        stem = os.path.splitext(name)[0]
+        if stem in seen:
+            continue
+        seen.add(stem)
+        if run and ts - run[-1][0] <= BURST_GAP_S:
+            run.append((ts, name))
+        else:
+            if len(run) >= BURST_MIN:
+                bursts.append([run[0][1], len(run)])
+            run = [(ts, name)]
+    if len(run) >= BURST_MIN:
+        bursts.append([run[0][1], len(run)])
+    ahead = None
+    if clock_ok and newest is not None and copied_at and newest - copied_at > CLOCK_AHEAD_S:
+        ahead = int(newest - copied_at)
+    return {
+        "version": VERSION,
+        "files": len(files),
+        "read": sum(1 for n in files if n in tags),
+        "cameras": cameras,
+        "manual_focus": manual,
+        "jpeg_only": jpeg_only,
+        "clock_ahead_s": ahead,
+        "bursts": bursts,
+        "frames": {cam: [min(v), max(v), len(set(v))] for cam, v in frames.items()},
+    }
+
+
+# ---- across sessions ----------------------------------------------------------------------------
+
+def card_gaps(results):
+    """Gaps between cards of the same camera: [(camera, after_frame, before_frame, session_before)].
+
+    results: {session: result}, sessions named so that they sort by time.
+    """
+    by_cam = {}
+    for sess in sorted(results):
+        for cam, (lo, hi, _n) in (results[sess].get("frames") or {}).items():
+            by_cam.setdefault(cam, []).append((lo, hi, sess))
+    out = []
+    for cam, spans in by_cam.items():
+        spans.sort()
+        for (lo1, hi1, s1), (lo2, hi2, s2) in zip(spans, spans[1:]):
+            if lo2 > hi1 + 1 and lo2 // 10000 == hi1 // 10000:
+                out.append((cam, hi1, lo2, s2))
+    return out
+
+
+def card_health(history):
+    """Cards that read much slower than before, or needed re-copies. [(label, card_id, text)]."""
+    out = []
+    best = {}
+    for h in sorted((h for h in history if h.get("kind") == "backup"), key=lambda h: h.get("at", 0)):
+        cid = h.get("card_id")
+        speed = h.get("card_read_mb_s")
+        big = (h.get("bytes") or 0) >= 500e6  # small top-ups say nothing about speed
+        usb = h.get("card_usb_mbps")
+        if h.get("recopies"):
+            out.append((h.get("label"), cid, f"needed {h['recopies']} re-read(s): the card may be failing"))
+        if not (cid and speed and big):
+            continue
+        key = (cid, usb)
+        if key in best and speed < 0.6 * best[key]:
+            out.append((h.get("label"), cid, f"read at {speed:.0f} MB/s, was {best[key]:.0f}: the card may be wearing"))
+        best[key] = max(best.get(key, 0), speed)
+    return out
+
+
+def space_forecast(history, free_bytes):
+    """About how many more cards fit, from the size of recent real backups. None if unknown."""
+    sizes = [h.get("bytes") for h in history if h.get("kind") == "backup" and (h.get("bytes") or 0) > 100e6][:10]
+    if not sizes or free_bytes is None:
+        return None
+    avg = sum(sizes) / len(sizes)
+    return int(max(0, free_bytes) // avg)
+
+
+# ---- the process -----------------------------------------------------------------------------
+
+def result_path(out_dir, rel):
+    return os.path.join(out_dir, rel.replace("/", "__") + ".json")
+
+
+def pending(vault, out_dir):
+    """Sessions with no result yet, or one older than the session's manifest."""
+    todo = []
+    dumps = os.path.join(vault, "DUMPS")
+    try:
+        names = sorted(os.listdir(dumps), reverse=True)  # newest first
+    except OSError:
+        return todo
+    for n in names:
+        rel = f"DUMPS/{n}"
+        try:
+            mt = os.stat(os.path.join(vault, rel, ".offload", "manifest.xxh128")).st_mtime
+        except OSError:
+            continue
+        try:
+            done = os.stat(result_path(out_dir, rel)).st_mtime
+        except OSError:
+            done = 0
+        if done < mt:
+            todo.append(rel)
+    return todo
+
+
+def run(vault, out_dir, clock_ok):
+    os.makedirs(out_dir, exist_ok=True)
+    for rel in pending(vault, out_dir):
+        files = session_files(vault, rel)
+        base = os.path.join(vault, rel)
+        try:
+            rows = exiftool([os.path.join(base, f) for f in files])
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"checks: exiftool not usable: {e}", file=sys.stderr)
+            return 2
+        tags = {os.path.relpath(p, base): row for p, row in rows.items() if p}
+        try:
+            copied_at = os.stat(os.path.join(base, ".offload", "manifest.xxh128")).st_mtime
+        except OSError:
+            copied_at = None
+        res = check_session(files, tags, copied_at, clock_ok)
+        res["session"] = rel
+        res["checked_at"] = int(time.time())
+        p = result_path(out_dir, rel)
+        with open(p + ".tmp", "w") as f:
+            json.dump(res, f)
+        os.replace(p + ".tmp", p)
+    return 0
+
+
+def load_results(out_dir):
+    """{session rel: result} from the boot card."""
+    out = {}
+    try:
+        names = os.listdir(out_dir)
+    except OSError:
+        return out
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(out_dir, n)) as f:
+                r = json.load(f)
+            out[r["session"]] = r
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def main(argv=None):
+    a = argv if argv is not None else sys.argv[1:]
+    if len(a) < 2:
+        print("usage: python3 -m ogbpi_screen.checks VAULT OUT_DIR [--clock-ok]", file=sys.stderr)
+        return 2
+    return run(a[0], a[1], "--clock-ok" in a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+
+# ---- findings for the screen ---------------------------------------------------------------------
+
+def _model(cam):
+    """'NIKON D750 3012345' -> 'NIKON D750' (the serial is for telling two bodies apart)."""
+    parts = cam.split()
+    return " ".join(parts[:-1]) if len(parts) > 1 and parts[-1].isdigit() else cam
+
+
+def findings(results, history):
+    """(key, text, detail) for everything worth telling the user. Keys never repeat for the same thing."""
+    out = []
+    for sess in sorted(results):
+        r = results[sess]
+        cams = r.get("cameras") or {}
+        cam = _model(max(cams, key=cams.get)) if cams else "Camera"
+        n = len(r.get("manual_focus") or [])
+        if n:
+            out.append((f"mf:{sess}", f"{n} photo{'s' if n != 1 else ''} in manual focus ({cam})",
+                        "If not on purpose: check the AF/M switch"))
+        n = len(r.get("jpeg_only") or [])
+        if n:
+            out.append((f"jpeg:{sess}", f"{cam} is set to JPEG only ({n} photo{'s' if n != 1 else ''})",
+                        "No RAW files: set image quality to RAW if you want them"))
+        ahead = r.get("clock_ahead_s")
+        if ahead:
+            h = ahead / 3600
+            span = f"{h:.0f} h" if h >= 1 else f"{ahead // 60} min"
+            out.append((f"clock:{sess}", f"{cam} clock is {span} ahead",
+                        "Set the camera's date, time and zone: photos are dated wrong"))
+    for cam, a, b, sess in card_gaps(results):
+        lo, hi = a % 10000 + 1, b % 10000 - 1
+        frames = f"Frame {lo}" if lo == hi else f"Frames {lo}–{hi}"
+        out.append((f"gap:{cam}:{a}:{b}", f"{frames} of the {_model(cam)} are not on the vault",
+                    "On a card not backed up yet, or deleted in the camera"))
+    for label, cid, text in card_health(history):
+        out.append((f"card:{cid}:{text}", f"Card {label or cid}: {text.split(':')[0]}",
+                    text.split(": ", 1)[1] if ": " in text else ""))
+    return out

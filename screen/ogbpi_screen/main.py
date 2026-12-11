@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import select
+import subprocess
 import sys
 import time
 
@@ -138,6 +139,7 @@ def main(argv=None):
     last_mirror_check = 0.0
     minute = None
     dirty = True
+    runner = ChecksRunner(shell, log)
 
     while True:
         now = time.time()
@@ -193,6 +195,9 @@ def main(argv=None):
                         log("mirror:", e)
                 mirror_conf = want
                 dirty = True
+        # Shot checks in the background (stopped while a card is copying).
+        if runner.tick(now):
+            dirty = True
         # Redraw when needed: changes, the clock, progress, an armed button running out.
         m = time.strftime("%H:%M")
         busy = bool((shell.status or {}).get("run"))
@@ -230,6 +235,69 @@ def main(argv=None):
                 log("heartbeat:", e)
         fds = [tch] if tch else []
         select.select(fds, [], [], 0.05)
+
+
+class ChecksRunner:
+    """Starts the shot checks (python3 -m ogbpi_screen.checks) when the rig is idle, stops them
+    the moment a card goes in or the rig is hot. Lowest CPU and disk priority. Reads the vault only."""
+
+    def __init__(self, shell, log):
+        self.shell, self.log = shell, log
+        self.proc = None
+        self.next_start = 0.0
+        self.vault = None
+        self.warned = False
+
+    @staticmethod
+    def busy(st):
+        sysd = st.get("system") or {}
+        return bool(st.get("run") or st.get("queue") or st.get("questions") or st.get("stopping")
+                    or (st.get("vault_check") or {}).get("running") or (sysd.get("temp_c") or 0) >= 70)
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.proc = None
+
+    def tick(self, now):
+        st = self.shell.status or {}
+        v = st.get("vault") or {}
+        key = (v.get("vault_id"), v.get("path"))
+        if key != self.vault:  # vault changed: stop, reload what is known for this one
+            self.stop()
+            self.vault = key
+            self.shell.load_checks()
+            self.next_start = now + 20
+        if self.proc is not None:
+            if self.busy(st) or not v.get("path"):
+                self.stop()
+                self.next_start = now + 60
+                return
+            rc = self.proc.poll()
+            if rc is None:
+                return
+            self.proc = None
+            self.shell.load_checks()
+            if rc == 2 and not self.warned:
+                self.warned = True
+                self.shell.local_alert("Shot checks can't run", "amber", "exiftool is missing: run the install again")
+            self.next_start = now + 300
+            return True
+        if now < self.next_start or self.busy(st) or not v.get("path") or not self.shell.checks_dir():
+            return
+        clock_ok = (st.get("system") or {}).get("clock_lost") is not True
+        cmd = ["nice", "-n", "19", "ionice", "-c", "3", sys.executable, "-m", "ogbpi_screen.checks",
+               v["path"], self.shell.checks_dir()] + (["--clock-ok"] if clock_ok else [])
+        try:
+            self.proc = subprocess.Popen(cmd, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            self.log("checks:", e)
+            self.next_start = now + 300
 
 
 if __name__ == "__main__":

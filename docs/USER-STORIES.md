@@ -48,7 +48,7 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 | C5 | As the owner, I see photos flagged soft or shaky and the best of each burst | L (trip subset if time allows) |
 | C6 | As the owner, I mark KEEP / REJECT, and reject the flagged frames of a burst in one tap (never the best frame) | L (trip subset if time allows) |
 | C7 | As the owner, I zoom to 100% around the focus point | L |
-| C8 | As the owner, I see camera-setting warnings (manual focus left on, wrong image quality) after a dump | L (trip subset if time allows) |
+| C8 | As the owner, I see camera-setting warnings (manual focus left on, wrong image quality) after a dump | T (built: first pass, light checks) |
 
 ### D. Rig control
 | # | Story | Phase |

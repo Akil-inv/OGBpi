@@ -1401,6 +1401,14 @@ impl Core {
             "session": o.and_then(|o| o.session.clone()),
             "note": last.refused,
         });
+        // Card health (shot checks, docs/DECISIONS.md): read speed of the card and retries.
+        let mut h = h;
+        if let (Some(r), Some(o)) = (st.run.as_ref(), o) {
+            let card_s = r.card_done_at.map(|t| t.saturating_sub(r.started).max(1));
+            h["card_read_mb_s"] = json!(card_s.map(|c| ((o.copied_bytes as f64 / 1e6 / c as f64) * 10.0).round() / 10.0));
+            h["recopies"] = json!(r.recopies);
+            h["card_usb_mbps"] = json!(r.card_usb_mbps);
+        }
         let _ = fsutil::append_line_durable(&self.paths.data_dir.join(HISTORY), &h.to_string());
         st.history.push_front(h.clone());
         st.history.truncate(200);

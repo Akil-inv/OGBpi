@@ -44,7 +44,7 @@ BOOT=/boot/firmware
 
 say "1. Packages"
 apt-get update -qq
-apt-get install -y -qq python3 python3-pil nftables curl ca-certificates build-essential >/dev/null
+apt-get install -y -qq python3 python3-pil libimage-exiftool-perl nftables curl ca-certificates build-essential >/dev/null
 
 say "2. Programs (fo-core, fo-ctl, fo-health)"
 if [ -n "$PREBUILT" ]; then

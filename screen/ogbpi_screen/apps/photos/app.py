@@ -117,6 +117,9 @@ class App:
         c.text(20, 50, f"{self.session.split('/')[-1][:16]} · {owner} · {n}", 12, "SemiBold", fill="muted",
                max_w=SPLIT - 34)
         tw, th, g = 64, 43, 5
+        chk = self.api.check_of(self.session) or {}
+        bursts = {first: n for first, n in chk.get("bursts") or []}
+        mf = set(chk.get("manual_focus") or [])
         for k, name in enumerate(self.files[self.page * GRID:(self.page + 1) * GRID]):
             x = 16 + (k % 4) * (tw + g)
             y = 70 + (k // 4) * (th + g)
@@ -126,12 +129,34 @@ class App:
             else:
                 c.rect(x, y, x + tw, y + th, "surface2", r=5)
                 c.text(x + tw / 2, y + 15, os.path.splitext(name)[1][1:4].upper(), 9, fill="muted", anchor="ma")
+            if name in bursts:  # first frame of a burst
+                c.rect(x + 3, y + th - 17, x + 34, y + th - 3, (0, 0, 0), r=6)
+                c.text(x + 18, y + th - 16, f"×{bursts[name]}", 9.5, "SemiBold", anchor="ma")
+            if name in mf:
+                c.rect(x + tw - 24, y + 3, x + tw - 3, y + 17, "amber", r=6)
+                c.text(x + tw - 13, y + 4, "MF", 8.5, "Bold", fill="dark", anchor="ma")
             c.tap(x, y, x + tw, y + th, ("app", "view", self.page * GRID + k))
-        c.text(20, 268, f"Page {self.page + 1} of {pages}", 10.5, fill="muted")
+        c.text(20, 268, self.checks_line(chk), 10.5, fill="muted", max_w=SPLIT - 90)
+        c.text(SPLIT - 14, 268, f"{self.page + 1}/{pages}", 10.5, fill="muted", anchor="ra")
         kit.button(c, 50, 92, "back", "Sessions", action=("app", "sessions"))
         if pages > 1:
             kit.button(c, 98, 140, "up", "Prev page", action=("app", "gpage", -1) if self.page > 0 else None)
             kit.button(c, 146, 188, "down", "Next page", action=("app", "gpage", 1) if self.page < pages - 1 else None)
+
+    @staticmethod
+    def checks_line(chk):
+        """One line: what the shot checks found in this session (or that they haven't run yet)."""
+        if not chk:
+            return "Checks: not run yet"
+        parts = []
+        for key, word in (("manual_focus", "manual focus"), ("jpeg_only", "JPEG only")):
+            if chk.get(key):
+                parts.append(f"{len(chk[key])} {word}")
+        if chk.get("clock_ahead_s"):
+            parts.append("camera clock ahead")
+        if chk.get("bursts"):
+            parts.append(f"{len(chk['bursts'])} burst{'s' if len(chk['bursts']) != 1 else ''}")
+        return "Checks: " + (" · ".join(parts) if parts else "nothing found")
 
     def draw_viewer(self, c):
         vp = self.vault()

@@ -865,3 +865,25 @@ ESP32 handover), plus:
 - The bash prototype in `prototype/` (built from the 6 Dec doc before the
   handover): discard, or keep as reference.
 - `docs/ARCHITECTURE-v2.md` and `legacy/field-offload/` are not yet in this repo.
+
+## Shot checks, first pass (light)
+
+Built before the 18 Dec trip: the checks that read only the camera's data
+(exiftool) and the run history, never decoding a photo. `screen/ogbpi_screen/checks.py`.
+
+| Check | Shown as |
+|---|---|
+| Manual focus | Amber alert per card; "MF" badge on the grid |
+| Camera set to JPEG only (from the camera's Quality setting, never from missing files) | Amber alert per card |
+| Camera clock ahead of the rig (only when the rig's clock is trusted) | Amber alert per card |
+| Bursts (3+ frames under a second apart) | "×N" badge on the first frame; count on the grid |
+| Frames missing between two cards of one camera | Amber alert ("on a card not backed up yet, or deleted in the camera") |
+| Card health: read speed down 40% on the same USB speed, or re-reads | Amber alert |
+| Space forecast from the last 10 real backups | "~N cards" on the vault bar |
+
+Runs as its own process at the lowest CPU and disk priority, started by the
+screen only when nothing is copying, no question is open, no vault check is
+running and the rig is under 70 °C; stopped as soon as any of that changes.
+Reads the vault only; results on the boot card (`<data>/screen/checks/<vault>/`).
+Each finding is raised once. The heavy checks (exposure, focus, shake, best
+frame) come after the trip.

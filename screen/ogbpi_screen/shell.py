@@ -19,7 +19,7 @@ try:
 except ImportError:  # Python < 3.11
     tomllib = None
 
-from . import kit, screens
+from . import checks, kit, screens
 from .kit import RX0, RX1, SPLIT, Canvas
 from .model import clock as real_clock
 from .model import session_files
@@ -98,6 +98,9 @@ class Api:
     def owner_of(self, session):
         return self.shell.owner_of(session)
 
+    def check_of(self, session):
+        return self.shell.checks.get(session)
+
     def open(self, name, **kw):
         self.shell.open_app(name, **kw)
 
@@ -153,6 +156,7 @@ class Shell:
         self.canvas = None
         self._owners = {}
         self._seen = None
+        self.checks = {}                 # shot check results by session (boot card)
         disabled = self._disabled_list()
         self.apps = load_manifests(apps_dir, disabled) if apps_dir else {}
 
@@ -250,6 +254,40 @@ class Shell:
                 except Exception as e:  # noqa: BLE001 - an app must never break Home
                     self.app_failed(slot, e)
         return lines
+
+    # ---- shot checks ---------------------------------------------------------------------
+
+    def checks_dir(self):
+        vid = self.vault_id()
+        return os.path.join(self.data_dir, "checks", vid) if vid else None
+
+    def load_checks(self):
+        """Read the results on the boot card; raise each new finding once as an alert."""
+        d = self.checks_dir()
+        self.checks = checks.load_results(d) if d else {}
+        if not d:
+            return
+        seen_file = os.path.join(d, "alerted.json")
+        try:
+            with open(seen_file) as f:
+                seen = set(json.load(f))
+        except (OSError, ValueError):
+            seen = set()
+        new = []
+        for key, text, detail in checks.findings(self.checks, (self.status or {}).get("history") or []):
+            if key not in seen:
+                seen.add(key)
+                new.append((text, detail))
+        for text, detail in new[-6:]:
+            self.local_alert(text, "amber", detail)
+        if new:
+            try:
+                tmp = seen_file + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(sorted(seen), f)
+                os.replace(tmp, seen_file)
+            except OSError:
+                pass
 
     def local_alert(self, text, level="amber", detail=""):
         self.local_alerts.append({"level": level, "text": text, "detail": detail, "at": int(time.time()),

@@ -6,7 +6,7 @@ regions. Green/red always comes from the core's verdict in status.json.
 
 import time
 
-from . import kit
+from . import checks, kit
 from .kit import CX, RX0, RX1, SPLIT, W, H, Canvas, gb, count
 from .model import hm
 
@@ -81,6 +81,10 @@ def vault_bar(c, st, y, after=0, colour=None):
     free = max(0, v.get("free", 0) - after)
     used = 100 * (1 - free / size)
     label = f"{gb(free)} free of {gb(size)}" if not after else f"{gb(free)} free after this card"
+    if not after:
+        n = checks.space_forecast(st.get("history") or [], v.get("usable"))
+        if n is not None:
+            label += f" · ~{n} card{'s' if n != 1 else ''}"
     lev = colour or ("red" if v.get("usable", 0) <= after else "green")
     kit.vault_bar(c, y, used, label, colour=lev)
 
