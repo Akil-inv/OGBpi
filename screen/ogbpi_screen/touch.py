@@ -25,6 +25,8 @@ ABS_X, ABS_Y = 0, 1
 ABS_MT_X, ABS_MT_Y, ABS_MT_TRACKING_ID = 0x35, 0x36, 0x39
 EVENT = struct.Struct("llHHi")
 SMOOTH = 4  # samples averaged for a tap
+START = 3   # samples averaged for where a touch began
+DRAG_PX = 20  # moved this far (screen px): a drag, not a tap
 
 # Where the four calibration targets are drawn (screen pixels).
 INSET = 30
@@ -151,6 +153,7 @@ class Touch:
         self.x = self.y = None
         self.down = False
         self.samples = []
+        self.start = []
 
     def fileno(self):
         return self.fd
@@ -177,7 +180,8 @@ class Touch:
         return int(min(max(fx, 0), 1) * (W - 1)), int(min(max(fy, 0), 1) * (H - 1))
 
     def read_raw(self):
-        """Taps since the last call, raw: list of (rx, ry). Raises OSError if the device went away."""
+        """Touches since the last call, raw: list of (rx, ry, sx, sy): where the finger lifted
+        (averaged) and where it first settled. Raises OSError if the device went away."""
         taps = []
         try:
             data = os.read(self.fd, EVENT.size * 64)
@@ -194,21 +198,37 @@ class Touch:
             elif typ == 0 and code == 0 and self.down and self.x is not None and self.y is not None:
                 self.samples.append((self.x, self.y))  # SYN_REPORT: one complete sample
                 del self.samples[:-SMOOTH]
+                if len(self.start) < START:
+                    self.start.append((self.x, self.y))
             elif (typ == EV_KEY and code == BTN_TOUCH) or (typ == EV_ABS and code == ABS_MT_TRACKING_ID):
                 pressed = val != 0 if typ == EV_KEY else val != -1
                 if pressed and not self.down:
-                    self.samples = []
+                    self.samples, self.start = [], []
                 if self.down and not pressed:
                     pts = self.samples or ([(self.x, self.y)] if self.x is not None and self.y is not None else [])
                     if pts:
-                        taps.append((sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)))
-                    self.samples = []
+                        ex, ey = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+                        st = self.start or pts
+                        taps.append((ex, ey, sum(p[0] for p in st) / len(st), sum(p[1] for p in st) / len(st)))
+                    self.samples, self.start = [], []
                 self.down = pressed
         return taps
 
     def read(self):
         """Taps since the last call, on the screen: list of (x, y)."""
-        return [self.map(rx, ry) for rx, ry in self.read_raw()]
+        return [self.map(t[0], t[1]) for t in self.read_raw()]
+
+    def gestures(self):
+        """Since the last call, on the screen: ("tap", x, y) or ("drag", x0, y0, x1, y1)."""
+        return [gesture(self.map(sx, sy), self.map(rx, ry)) for rx, ry, sx, sy in self.read_raw()]
+
+
+def gesture(start, end):
+    """A touch that moved DRAG_PX or more is a drag; else a tap where it lifted."""
+    (x0, y0), (x1, y1) = start, end
+    if abs(x1 - x0) >= DRAG_PX or abs(y1 - y0) >= DRAG_PX:
+        return ("drag", x0, y0, x1, y1)
+    return ("tap", x1, y1)
 
 
 class Calibration:

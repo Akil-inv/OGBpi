@@ -180,3 +180,18 @@ def test_review_notes_send_only_what_changed(tmp_path):
     last = g.notes["2026-12-18_0900_Z8"][-1]
     assert last == {"kind": "mark", "file": "DCIM/100/DSC_1", "mark": None}
     assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 0
+
+
+def test_zoom_drag_moves_the_view(tmp_path):
+    from ogbpi_screen.apps.photos.app import App
+
+    class Api:
+        status = {}
+    a = App(Api())
+    a.mode, a.files, a.index = "zoom", ["x.JPG"], 0
+    a.zoom = ("x.JPG", 100, Image.new("RGB", (4000, 3000)))
+    a.zoom_at = (0.5, 0.5)
+    assert a.drag(300, 150, 200, 150)            # finger moved left: the view moves right
+    assert a.zoom_at[0] > 0.5 and a.zoom_at[1] == 0.5
+    a.mode = "viewer"
+    assert not a.drag(0, 0, 100, 100)            # nothing to drag outside the zoom

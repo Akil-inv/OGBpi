@@ -183,7 +183,7 @@ def main(argv=None):
             tch.close()
             tch, raw = None, []
         if calib:
-            for rx, ry in raw:
+            for rx, ry, *_start in raw:
                 light.wake()
                 calib.tap(rx, ry)
                 dirty = True
@@ -195,17 +195,19 @@ def main(argv=None):
             if mirror:  # the mirror can't calibrate the panel: drop its taps meanwhile
                 while not mirror.taps.empty():
                     mirror.taps.get_nowait()
-        taps = [(*tch.map(rx, ry), False) for rx, ry in raw]
+        taps = [(touch.gesture(tch.map(sx, sy), tch.map(rx, ry)), False) for rx, ry, sx, sy in raw]
         if mirror:
             while not mirror.taps.empty():
-                taps.append((*mirror.taps.get_nowait(), True))
-        for x, y, remote in taps:
+                taps.append((("tap", *mirror.taps.get_nowait()), True))
+        for g, remote in taps:
             if light.dimmed:
                 light.wake()   # the first touch only wakes the screen
                 dirty = True
                 continue
             light.wake()
-            if shell.tap(x, y, remote):
+            if g[0] == "drag" and shell.drag(*g[1:]):
+                dirty = True
+            elif shell.tap(*(g[1:3] if g[0] == "tap" else g[3:5]), remote):
                 dirty = True
             if now - last_activity > 30:
                 gate.call("activity")

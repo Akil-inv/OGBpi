@@ -39,7 +39,9 @@ class App:
         self.img = {}         # stem -> measures
         self.places = {}      # stem -> [lat, lon, gap]
         self.marks = {}       # stem -> keep | reject
-        self.zoom = None      # (name, image) while zoomed in
+        self.zoom = None      # (name, level, image) while zoomed in
+        self.zoom_level = 100
+        self.zoom_at = (0.5, 0.5)  # centre of the view, as a share of the photo
         self.img_done = 0
         self.bursts = {}
 
@@ -329,39 +331,57 @@ class App:
                 c.tap(W - 154, y1 - 26, W, y1 + 2, ("app", "reject_soft"))
 
     def draw_zoom(self, c):
-        """100% around the focus point (or the sharpest part). Tap anywhere to go back."""
+        """50% or 100%, starting at the focus point (or the sharpest part); drag to move."""
         name = self.files[self.index]
-        if not self.zoom or self.zoom[0] != name:
-            self.zoom = (name, self.crop_100(name))
-        im = self.zoom[1]
+        if not self.zoom or self.zoom[0] != name or self.zoom[1] != self.zoom_level:
+            self.zoom = (name, self.zoom_level, self.decode(name, self.zoom_level))
+        im = self.zoom[2]
         bar = H - 44
         if im is not None:
-            c.paste(im, 0, 0, W, bar, r=0)
+            w, h = kit.s(W), kit.s(bar)
+            cx, cy = self.zoom_at
+            x0 = int(min(max(cx * im.width - w / 2, 0), max(0, im.width - w)))
+            y0 = int(min(max(cy * im.height - h / 2, 0), max(0, im.height - h)))
+            # Where the view really is (clamped at the edges), so a drag starts from there.
+            self.zoom_at = ((x0 + w / 2) / im.width, (y0 + h / 2) / im.height)
+            c.paste(im.crop((x0, y0, x0 + w, y0 + h)), 0, 0, W, bar, r=0)
         else:
             c.text(W / 2, 140, "No full-size preview in this file", 14, "SemiBold", fill="muted", anchor="ma")
         c.rect(0, bar, W, H, (0, 0, 0))
-        m = self.img.get(stem(name)) or {}
-        where = "AF point" if m.get("af") else ("sharpest area" if m.get("box") else "centre")
-        c.text(12, bar + 15, f"100% · {where} · tap to go back", 11.5, fill=(220, 220, 220))
-        c.tap(0, 0, W, H, ("app", "unzoom"))
+        c.rect(8, bar + 6, 96, bar + 38, "btn", r=10, outline="btn_line")
+        c.icon(12, bar + 10, "back", 22)
+        c.text(34, bar + 13, "Back", 12.5, "SemiBold")
+        c.tap(0, bar, 104, H, ("app", "unzoom"))
+        for x0, lv in ((W - 168, 50), (W - 86, 100)):
+            on = self.zoom_level == lv
+            c.rect(x0, bar + 6, x0 + 78, bar + 38, "sel" if on else "btn", r=10, outline=None if on else "btn_line")
+            c.text(x0 + 39, bar + 13, f"{lv}%", 12.5, "SemiBold", fill="dark" if on else "text", anchor="ma")
+            c.tap(x0 - 3, bar, x0 + 81, H, ("app", "zoomlevel", lv))
+        c.text(112, bar + 15, "drag to move", 11, fill=(200, 200, 200))
 
-    def crop_100(self, name):
+    def decode(self, name, level):
+        """The full-size preview at 100% or 50% (libjpeg decodes at half size directly)."""
         path = os.path.join(self.vault(), self.session, name)
         try:
             data = thumbs.preview_bytes(path)
             if not data:
                 return None
             im = Image.open(io.BytesIO(data))
-            im.load()
-        except (OSError, ValueError):
+            if level == 50:
+                im.draft("RGB", (im.width // 2, im.height // 2))
+            return im.convert("RGB")
+        except (OSError, ValueError, MemoryError):
             return None
-        box = (self.img.get(stem(name)) or {}).get("box")
-        cx = (box[0] + box[2]) / 2 if box else 0.5
-        cy = (box[1] + box[3]) / 2 if box else 0.5
-        w, h = kit.s(W), kit.s(H - 44)
-        x0 = int(min(max(cx * im.width - w / 2, 0), max(0, im.width - w)))
-        y0 = int(min(max(cy * im.height - h / 2, 0), max(0, im.height - h)))
-        return im.crop((x0, y0, x0 + w, y0 + h)).convert("RGB")
+
+    def drag(self, x0, y0, x1, y1):
+        """Move the zoomed photo with the finger. True if it moved."""
+        if self.mode != "zoom" or not self.zoom or self.zoom[2] is None:
+            return False
+        im = self.zoom[2]
+        cx, cy = self.zoom_at
+        sc = kit.s(1)
+        self.zoom_at = (cx - (x1 - x0) * sc / im.width, cy - (y1 - y0) * sc / im.height)
+        return True
 
     def draw_proof(self, c, name, bar):
         """One line above the bar: what the backup recorded for this photo (never more than it knows)."""
@@ -436,7 +456,12 @@ class App:
             self.marks[stem(name)] = marks.KEEP  # the best frame is kept, never rejected
             self.save_marks()
         elif what == "zoom":
+            box = (self.img.get(stem(self.files[self.index])) or {}).get("box") if self.files else None
+            self.zoom_at = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2) if box else (0.5, 0.5)
+            self.zoom_level = 100
             self.mode = "zoom"
+        elif what == "zoomlevel":
+            self.zoom_level = a[1]
         elif what == "unzoom":
             self.mode = "viewer"
 

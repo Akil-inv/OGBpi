@@ -487,6 +487,18 @@ class Shell:
             return False
         return self.act(action)
 
+    def drag(self, x0, y0, x1, y1):
+        """A one-finger drag: the open app may use it (the zoomed photo). True if it did."""
+        slot = self.apps.get(self.view) if self.view else None
+        app = slot.instance if slot else None
+        if app is None or not hasattr(app, "drag"):
+            return False
+        try:
+            return bool(app.drag(x0, y0, x1, y1))
+        except Exception as e:  # noqa: BLE001 - guarded app
+            self.app_failed(slot, e)
+            return False
+
     def act(self, action):
         kind = action[0]
         st = self.status or {}

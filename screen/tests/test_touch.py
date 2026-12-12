@@ -53,3 +53,24 @@ def test_without_calibration_swap_and_invert_still_apply():
     t = touch.Touch.__new__(touch.Touch)
     t.cal, t.rx, t.ry, t.swap, t.ix, t.iy = None, (0, 4095), (0, 4095), True, False, True
     assert t.map(0, 4095) == (479, 319)
+
+
+def test_a_finger_that_moves_is_a_drag_not_a_tap(tmp_path):
+    cal = touch.Calibration(str(tmp_path / "cal.json"))
+    for sx, sy in touch.TARGETS:
+        cal.tap(*raw_of(sx, sy))
+    r, w = os.pipe()
+    t = touch.Touch.__new__(touch.Touch)
+    t.fd, t.cal, t.x, t.y, t.down, t.samples, t.start = r, touch.load_cal(str(tmp_path / "cal.json")), \
+        None, None, False, [], []
+    out = ev(1, 330, 1)
+    for k in range(12):  # slides from (300, 160) to (180, 100)
+        rx, ry = raw_of(300 - k * 10, 160 - k * 5)
+        out += ev(3, 0, int(rx)) + ev(3, 1, int(ry)) + ev(0, 0, 0)
+    out += ev(1, 330, 0) + ev(0, 0, 0)
+    rx, ry = raw_of(100, 100)
+    os.write(w, out + press(int(rx), int(ry), jitter=10))
+    os.set_blocking(r, False)
+    drag, tap = t.gestures()
+    assert drag[0] == "drag" and abs(drag[1] - 290) < 15 and abs(drag[3] - 205) < 10  # the lift: last 4 samples averaged
+    assert tap[0] == "tap" and abs(tap[1] - 100) <= 3
