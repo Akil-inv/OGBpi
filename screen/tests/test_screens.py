@@ -2,6 +2,7 @@
 and PNG snapshots are written to screen/tests/snapshots/ for a look by eye."""
 
 import io
+import json
 import os
 import struct
 import time
@@ -426,3 +427,36 @@ def test_eject_vault_is_a_double_tap_and_then_says_unplug(tmp_path, vault):
     sh.update(sc["S09-vault-full"])
     sh.render()
     assert any(t[4] == ("arm", "eject") for t in sh.canvas.taps)
+
+
+def test_home_shows_what_runs_in_the_background(tmp_path, vault):
+    from ogbpi_screen.main import ChecksRunner
+    sc = fixtures.scenarios(vault)
+    sh = make_shell(tmp_path)
+    st = dict(sc["S01-home"], vault=dict(sc["S01-home"]["vault"], path=vault))
+    sh.update(st)
+    r = ChecksRunner(sh, lambda *a: None)
+    r.next_start = 1000 + 150
+    assert r.describe(1000)[1] == "Background: photo checks start in 3 min"
+    sh.update(dict(st, system=dict(st["system"], temp_c=72.0)))
+    assert r.describe(1000)[1] == "Background: photo checks paused · rig hot (72 °C)"
+    r.up_to_date = r.backups_key(sh.status)
+    assert r.describe(1000)[1] == "Background: all photos checked"
+    sh.update(dict(st, vault_check={"running": True}))
+    assert "vault check" in r.describe(1000)[1]
+    # While running: the progress the checks process writes.
+    os.makedirs(sh.checks_dir(), exist_ok=True)
+    with open(os.path.join(sh.checks_dir(), "progress.json"), "w") as f:
+        json.dump({"stage": "images", "session": "DUMPS/2026-12-12_1942_NIKON-D750_F8F8230E",
+                   "done": 12, "total": 24}, f)
+
+    class Running:
+        def poll(self):
+            return None
+    sh.update(st)
+    r.proc = Running()
+    assert r.describe(1000)[1] == "Background: checking photos 12/24 · 19:42"
+    sh.background = lambda: r.describe(1000)
+    sh.render()
+    sh.canvas.final().save(os.path.join(SNAP, "home-background.png"))
+    r.proc = None

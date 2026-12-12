@@ -99,7 +99,7 @@ def test_shell_raises_each_finding_once(tmp_path):
     sh.update(st)
     d = sh.checks_dir()
     os.makedirs(d)
-    with open(os.path.join(d, "x.json"), "w") as f:
+    with open(os.path.join(d, "DUMPS__x.json"), "w") as f:
         json.dump({"session": "DUMPS/x", "cameras": {"NIKON D750 1": 3}, "manual_focus": ["a", "b"]}, f)
     sh.load_checks()
     assert [a["text"] for a in sh.local_alerts] == ["2 photos in manual focus (NIKON D750)"]

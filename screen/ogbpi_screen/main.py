@@ -152,6 +152,7 @@ def main(argv=None):
     dirty = True
     runner = ChecksRunner(shell, log)
     shell.before_eject = runner.stop
+    shell.background = lambda: runner.describe(time.time())
 
     while True:
         now = time.time()
@@ -283,12 +284,59 @@ class ChecksRunner:
         self.next_start = 0.0
         self.vault = None
         self.warned = False
+        self.up_to_date = None   # the backups (history) the last complete run covered
 
     @staticmethod
     def busy(st):
         sysd = st.get("system") or {}
         return bool(st.get("run") or st.get("queue") or st.get("questions") or st.get("stopping")
                     or (st.get("vault_check") or {}).get("running") or (sysd.get("temp_c") or 0) >= 70)
+
+    @staticmethod
+    def why_busy(st):
+        sysd = st.get("system") or {}
+        if st.get("run") or st.get("queue"):
+            return "backup running"
+        if st.get("questions"):
+            return "waiting for an answer"
+        if (st.get("vault_check") or {}).get("running"):
+            return "vault check running"
+        if (sysd.get("temp_c") or 0) >= 70:
+            return f"rig hot ({sysd['temp_c']:.0f} °C)"
+        return None
+
+    @staticmethod
+    def backups_key(st):
+        h = [x.get("at") for x in st.get("history") or [] if x.get("kind") == "backup"]
+        return (len(h), max(h) if h else 0)
+
+    def describe(self, now):
+        """(icon, text, colour) for the screen's background line, or None without a vault."""
+        st = self.shell.status or {}
+        if not (st.get("vault") or {}).get("path"):
+            return None
+        if (st.get("vault_check") or {}).get("running"):
+            return ("sync", "Background: vault check · re-reading every file", "blue")
+        if self.proc is not None and self.proc.poll() is None:
+            p = {}
+            try:
+                with open(os.path.join(self.shell.checks_dir() or "", "progress.json")) as f:
+                    p = json.load(f)
+            except (OSError, ValueError):
+                pass
+            what = {"images": "checking photos", "camera data": "reading camera data",
+                    "places": "placing photos on GPS"}.get(p.get("stage"), "checking photos")
+            sess = os.path.basename(p.get("session") or "")
+            count = f" {p['done']}/{p['total']}" if p.get("total") else ""
+            when = f" · {sess[11:13]}:{sess[13:15]}" if len(sess) >= 15 else ""
+            return ("sync", f"Background: {what}{count}{when}", "blue")
+        if self.up_to_date == self.backups_key(st):
+            return ("check", "Background: all photos checked", "muted")
+        why = self.why_busy(st)
+        if why:
+            return ("schedule", f"Background: photo checks paused · {why}", "amber")
+        wait = max(0, int(self.next_start - now))
+        return ("schedule", f"Background: photo checks start in {max(1, (wait + 59) // 60)} min", "muted")
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
@@ -317,6 +365,8 @@ class ChecksRunner:
             if rc is None:
                 return
             self.proc = None
+            if rc == 0:
+                self.up_to_date = self.backups_key(st)
             self.shell.load_checks()
             self.shell.review_sync()
             if rc in (2, 3) and not self.warned:

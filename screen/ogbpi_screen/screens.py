@@ -127,10 +127,14 @@ def s01_home(ctx):
     y = 205
     vc = (st.get("vault_check") or {})
     last = vc.get("last")
-    if vc.get("running"):
+    bg = ctx.background()
+    if bg:
+        kit.info_line(c, y, bg[0], bg[1], bg[2])
+        y += 22
+    elif vc.get("running"):
         kit.info_line(c, y, "sync", "Vault check running · low priority", "blue")
         y += 22
-    elif last:
+    if last and not vc.get("running"):
         bad = len(last.get("damaged") or [])
         txt = f"Vault check {hm(last.get('started'))} · " + (
             f"{bad} damaged" if bad else f"{count(last.get('ok', 0))} files OK")

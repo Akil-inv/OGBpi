@@ -271,9 +271,22 @@ def pending(vault, out_dir):
     return todo
 
 
+def progress(out_dir, stage, rel="", done=0, total=0):
+    """What the checks are doing now, for the screen's background line (boot card, tiny)."""
+    p = os.path.join(out_dir, "progress.json")
+    try:
+        with open(p + ".tmp", "w") as f:
+            json.dump({"stage": stage, "session": rel, "done": done, "total": total, "at": int(time.time())}, f)
+        os.replace(p + ".tmp", p)
+    except OSError:
+        pass
+
+
 def run(vault, out_dir, clock_ok):
     os.makedirs(out_dir, exist_ok=True)
-    for rel in pending(vault, out_dir):
+    todo = pending(vault, out_dir)
+    for i, rel in enumerate(todo):
+        progress(out_dir, "camera data", rel, i, len(todo))
         files = session_files(vault, rel)
         base = os.path.join(vault, rel)
         try:
@@ -294,6 +307,7 @@ def run(vault, out_dir, clock_ok):
             json.dump(res, f)
         os.replace(p + ".tmp", p)
     light = load_results(out_dir)
+    progress(out_dir, "places")
     geotag.run(vault, out_dir, light)
     # Image checks last (the slow part), newest backup first; saved as they go.
     try:
@@ -304,7 +318,9 @@ def run(vault, out_dir, clock_ok):
     for rel in sorted(light, reverse=True):
         files = session_files(vault, rel)
         if not imagecheck.complete(imagecheck.load(out_dir, rel), files):
-            imagecheck.analyse_session(vault, rel, files, out_dir)
+            imagecheck.analyse_session(vault, rel, files, out_dir,
+                                       on_photo=lambda d, t, rel=rel: progress(out_dir, "images", rel, d, t))
+    progress(out_dir, "done")
     return 0
 
 
@@ -316,7 +332,8 @@ def load_results(out_dir):
     except OSError:
         return out
     for n in names:
-        if not n.endswith(".json") or n.endswith((".img.json", ".geo.json")):
+        # Only the per-session results ("DUMPS__....json"), not the bookkeeping files.
+        if not n.startswith("DUMPS__") or not n.endswith(".json") or n.endswith((".img.json", ".geo.json")):
             continue
         try:
             with open(os.path.join(out_dir, n)) as f:

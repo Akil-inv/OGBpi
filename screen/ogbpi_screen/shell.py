@@ -147,6 +147,7 @@ class Ctx:
         self.session_thumbs = shell.session_thumbs
         self.owner_of = shell.owner_of
         self.app_status_lines = shell.app_status_lines
+        self.background = shell.background or (lambda: None)
 
 
 class Shell:
@@ -162,6 +163,7 @@ class Shell:
         self.armed_at = 0.0
         self.verdict_seen = 0
         self.before_eject = None         # stops readers of the vault (shot checks) first
+        self.background = None           # () -> (icon, text, colour): what runs in the background
         self.local_alerts = []
         self.shutting = None             # None, or the core's reply to shutdown
         self.canvas = None

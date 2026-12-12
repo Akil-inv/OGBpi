@@ -177,11 +177,12 @@ def complete(res, files):
     return bool(res) and set(stems(files)) <= set(res.get("photos") or {})
 
 
-def analyse_session(vault, rel, files, out_dir, should_stop=lambda: False):
+def analyse_session(vault, rel, files, out_dir, should_stop=lambda: False, on_photo=None):
     """Measure every photo not measured yet. Returns the result (possibly partial)."""
     res = load(out_dir, rel) or {"version": VERSION, "session": rel, "photos": {}}
     todo = [(s, n) for s, n in sorted(stems(files).items()) if s not in res["photos"]]
     base = os.path.join(vault, rel)
+    total = len(stems(files))
     for i in range(0, len(todo), SAVE_EVERY):
         part = todo[i:i + SAVE_EVERY]
         af = af_points([os.path.join(base, n) for _s, n in part])
@@ -196,6 +197,8 @@ def analyse_session(vault, rel, files, out_dir, should_stop=lambda: False):
             except (OSError, ValueError, MemoryError) as e:
                 m = {"error": str(e)[:200]}
             res["photos"][stem] = m or {"error": "no preview"}
+            if on_photo:
+                on_photo(len(res["photos"]), total)
         res["updated"] = int(time.time())
         save(out_dir, rel, res)
     return res
