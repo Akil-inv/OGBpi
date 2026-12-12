@@ -20,6 +20,8 @@ struct FakeDisks {
     disks: Mutex<BTreeMap<PathBuf, (Probe, PathBuf)>>,
     locked: Mutex<Vec<PathBuf>>,
     rw: Mutex<Vec<PathBuf>>,
+    /// Devices with no media (an empty reader slot).
+    empty: Mutex<Vec<PathBuf>>,
 }
 
 impl DiskOps for FakeDisks {
@@ -53,6 +55,9 @@ impl DiskOps for FakeDisks {
         Ok(())
     }
     fn detach(&self, _at: &Path) {}
+    fn settle(&self, dev: &Path) -> bool {
+        !self.empty.lock().unwrap().iter().any(|d| d == dev)
+    }
 }
 
 struct T {
@@ -674,4 +679,26 @@ fn findings_become_alerts_dismissed_stay_away_cleared_go() {
     t.core.health_report(&json!({"findings": []})).unwrap();
     t.core.health_report(&json!({"findings": [hot]})).unwrap();
     assert!(find(&t, "hot").is_some());
+}
+
+#[test]
+fn unreadable_disk_alert_goes_with_the_disk_and_empty_slots_say_nothing() {
+    let t = T::new();
+    let texts = |t: &T| -> Vec<String> {
+        t.status()["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["text"].as_str().map(String::from))
+            .collect()
+    };
+    // An empty reader slot: no alert.
+    t.ops.empty.lock().unwrap().push("/dev/sdd".into());
+    assert_eq!(t.core.disk_added(Path::new("/dev/sdd")).unwrap()["no_media"], true);
+    assert!(!texts(&t).iter().any(|a| a.contains("sdd")));
+    // Media without a file system: alert, gone when the disk is.
+    assert!(t.core.disk_added(Path::new("/dev/sdb")).is_err());
+    assert!(texts(&t).iter().any(|a| a.starts_with("Can't read disk sdb")));
+    t.core.disk_removed(Path::new("/dev/sdb"));
+    assert!(!texts(&t).iter().any(|a| a.contains("sdb")));
 }

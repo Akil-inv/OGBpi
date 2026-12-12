@@ -76,6 +76,30 @@ fn blkid_labels_are_unescaped() {
     assert_eq!(unescape("Z_8"), "Z_8");
 }
 
+/// Wait up to `wait` for a disk that just appeared to be readable. False when it
+/// has no media (size 0: an empty reader slot) or is gone by then.
+pub fn settle(dev: &Path, wait: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        let size = size_bytes(dev).unwrap_or(0);
+        let readable = || {
+            Command::new("blkid")
+                .arg("-p")
+                .arg(dev)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        if size > 0 && readable() {
+            return true;
+        }
+        if std::time::Instant::now() >= end {
+            // Still there with media: let the probe report what is wrong.
+            return size > 0 && dev.exists();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 /// Partition size in bytes from sysfs.
 pub fn size_bytes(dev: &Path) -> io::Result<u64> {
     let real = fs::canonicalize(dev)?;
@@ -360,6 +384,11 @@ pub fn present_usb_disks() -> Vec<PathBuf> {
             })
             .unwrap_or_default();
         parts.sort();
+        // An empty reader slot: no media, nothing to look at.
+        let size = fs::read_to_string(base.join("size")).unwrap_or_default();
+        if size.trim().parse::<u64>().unwrap_or(0) == 0 {
+            continue;
+        }
         if parts.is_empty() {
             out.push(PathBuf::from("/dev").join(&d));
         } else {

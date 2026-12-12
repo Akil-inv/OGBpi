@@ -44,6 +44,12 @@ pub trait DiskOps: Send + Sync {
     fn mounted_at(&self, _dev: &Path) -> Option<PathBuf> {
         None
     }
+    /// Give a disk that just appeared a moment to settle (a reader announces its
+    /// slots before a card is in, and a card being pulled is still listed).
+    /// False: no media, or the device is gone; nothing to report.
+    fn settle(&self, _dev: &Path) -> bool {
+        true
+    }
 }
 
 /// The real thing.
@@ -68,6 +74,9 @@ impl DiskOps for RealDisks {
     }
     fn mounted_at(&self, dev: &Path) -> Option<PathBuf> {
         disk::mounted_at(dev)
+    }
+    fn settle(&self, dev: &Path) -> bool {
+        disk::settle(dev, std::time::Duration::from_secs(3))
     }
     fn detach(&self, at: &Path) {
         if let Ok(c) = std::ffi::CString::new(at.as_os_str().as_encoded_bytes()) {
@@ -165,6 +174,9 @@ pub struct Alert {
     /// Shown while its state lasts (Test bed, clock not set): can't be dismissed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// The device it is about: cleared when that device goes.
+    #[serde(skip)]
+    pub dev: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -389,9 +401,18 @@ impl Core {
             detail: String::new(),
             key: None,
             pinned: false,
+            dev: None,
         });
         if st.alerts.len() > 50 {
             st.alerts.remove(0);
+        }
+    }
+
+    /// An alert about one device: it goes when the device goes.
+    fn alert_dev(st: &mut State, dev: &str, text: impl Into<String>) {
+        Self::alert(st, "red", text);
+        if let Some(a) = st.alerts.last_mut() {
+            a.dev = Some(dev.into());
         }
     }
 
@@ -400,6 +421,10 @@ impl Core {
     /// A disk appeared (from udev). Never writes to it.
     pub fn disk_added(self: &Arc<Self>, dev: &Path) -> Result<Value, String> {
         let devs = dev.to_string_lossy().into_owned();
+        // Outside the lock: an empty reader slot or a card being pulled is not news.
+        if !self.ops.settle(dev) {
+            return Ok(json!({"no_media": true}));
+        }
         let mut st = self.st.lock().unwrap();
         if st.stopping {
             return Err("shutting down: not accepting disks".into());
@@ -413,9 +438,9 @@ impl Core {
         // Still mounted (e.g. left by a core that was killed): never lock it read-only
         // under an open file system. Start-up releases our own leftovers first.
         if let Some(at) = self.ops.mounted_at(dev) {
-            Self::alert(
+            Self::alert_dev(
                 &mut st,
-                "red",
+                &devs,
                 format!(
                     "Disk {} is already in use ({}): unplug and replug it",
                     dev_name(&devs),
@@ -428,7 +453,7 @@ impl Core {
         let probe = match self.ops.probe(dev) {
             Ok(p) => p,
             Err(e) => {
-                Self::alert(&mut st, "red", format!("Can't read disk {}: {e}", dev_name(&devs)));
+                Self::alert_dev(&mut st, &devs, format!("Can't read disk {}: {e}", dev_name(&devs)));
                 self.publish(&mut st, true);
                 return Err(format!("can't read disk: {e}"));
             }
@@ -442,7 +467,7 @@ impl Core {
         {
             Ok(r) => r,
             Err(e) => {
-                Self::alert(&mut st, "red", format!("Can't read card {}: {e}", probe.label));
+                Self::alert_dev(&mut st, &devs, format!("Can't read card {}: {e}", probe.label));
                 self.publish(&mut st, true);
                 return Err(format!("can't read card: {e}"));
             }
@@ -500,6 +525,7 @@ impl Core {
     pub fn disk_removed(self: &Arc<Self>, dev: &Path) {
         let devs = dev.to_string_lossy().into_owned();
         let mut st = self.st.lock().unwrap();
+        st.alerts.retain(|a| a.dev.as_deref() != Some(devs.as_str()));
         st.questions.cancel_for(&devs);
         if let Some(p) = st.pending.remove(&devs) {
             self.ops.detach(&p.mount);
