@@ -69,7 +69,7 @@ def test_verdict_colours_come_from_the_core(tmp_path, vault):
     assert r > g and r > b, "red background"
 
 
-def test_vault_full_goes_home_when_the_card_is_pulled(tmp_path, vault):
+def test_pulling_the_card_leaves_green_and_vault_full_not_red(tmp_path, vault):
     sc = fixtures.scenarios(vault)
     sh = make_shell(tmp_path)
     sh.update(sc["S09-vault-full"])
@@ -79,12 +79,17 @@ def test_vault_full_goes_home_when_the_card_is_pulled(tmp_path, vault):
     sh.update(dict(sc["S09-vault-full"], cards=[]))
     sh.render()
     assert pixel(sh, 4, 200) != (r, g, b), "home once the card is gone"
-    # A green verdict stays after the card is pulled: it is the proof to look at.
+    # Green: home once the card is pulled. Red: stays until Home is tapped.
     sh = make_shell(tmp_path)
     sh.update(dict(sc["S07-verified"], cards=[]))
     sh.render()
     r, g, b = pixel(sh, 4, 200)
-    assert g > r and g > b
+    assert not (g > r and g > b)
+    sh = make_shell(tmp_path)
+    sh.update(dict(sc["S08-failed"], cards=[]))
+    sh.render()
+    r, g, b = pixel(sh, 4, 200)
+    assert r > g and r > b
 
 
 def test_vault_answer_needs_double_tap(tmp_path):

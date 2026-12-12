@@ -263,6 +263,11 @@ fn vault_full_is_red_and_writes_nothing() {
     let s = t2.status();
     assert_eq!(s["last"][0]["verdict"], "Red");
     assert!(s["last"][0]["refused"].as_str().unwrap().contains("vault full"));
+    let has_full = |s: &Value| s["alerts"].as_array().unwrap().iter().any(|a| a["text"].as_str().unwrap().contains("vault full"));
+    assert!(has_full(&s));
+    // Nothing was written: the alert goes with the card.
+    core.disk_removed(&c);
+    assert!(!has_full(&t2.status()));
     assert!(!t2.root("sda1").join("DUMPS").exists());
 }
 
@@ -701,4 +706,50 @@ fn unreadable_disk_alert_goes_with_the_disk_and_empty_slots_say_nothing() {
     assert!(texts(&t).iter().any(|a| a.starts_with("Can't read disk sdb")));
     t.core.disk_removed(Path::new("/dev/sdb"));
     assert!(!texts(&t).iter().any(|a| a.contains("sdb")));
+}
+
+#[test]
+fn card_pulled_mid_copy_alert_stays_until_that_card_backs_up_green() {
+    let t = T::new();
+    let reds = |t: &T| -> Vec<String> {
+        t.status()["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["level"] == "red")
+            .filter_map(|a| a["text"].as_str().map(String::from))
+            .collect()
+    };
+    let v = t.disk("sda1", "AAAA-0001", 1000 * GB);
+    t.core.disk_added(&v).unwrap();
+    t.core.answer(t.question_id(), Kind::Vault, true).unwrap();
+    let c = t.disk("sdb1", "1A2B-3C4D", 64 * GB);
+    t.shoot("sdb1", 5);
+    let (root, hidden) = (t.root("sdb1"), t.tmp.path().join("pulled"));
+    let (core, r2, h2) = (t.core.clone(), root.clone(), hidden.clone());
+    let once = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *t.core.faults.lock().unwrap() = fo_core::engine::Faults {
+        on_card_read: Some(Arc::new(move |p: &str, _| {
+            if p.ends_with("DSC_0002.NEF") && !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                fs::rename(&r2, &h2).unwrap();
+                core.disk_removed(Path::new("/dev/sdb1"));
+                return Err(io::Error::other("No such device"));
+            }
+            Ok(())
+        })),
+        before_verify: None,
+    };
+    t.core.disk_added(&c).unwrap();
+    t.core.wait_idle();
+    assert_eq!(t.status()["last"][0]["verdict"], "Red");
+    assert!(reds(&t).iter().any(|a| a.contains("removed during backup")));
+    // Back in: the rest is copied, green, and the alert goes.
+    fs::rename(&hidden, &root).unwrap();
+    t.core.disk_added(&c).unwrap();
+    t.core.wait_idle();
+    assert_eq!(t.status()["last"][0]["verdict"], "Green");
+    assert!(reds(&t).is_empty(), "{:?}", reds(&t));
+    // Pulled after CARD DONE: expected, no alert.
+    t.core.disk_removed(&c);
+    assert!(reds(&t).is_empty());
 }

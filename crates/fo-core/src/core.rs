@@ -177,6 +177,9 @@ pub struct Alert {
     /// The device it is about: cleared when that device goes.
     #[serde(skip)]
     pub dev: Option<String>,
+    /// The card it is about: cleared when that card next backs up green.
+    #[serde(skip)]
+    pub card: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -402,6 +405,7 @@ impl Core {
             key: None,
             pinned: false,
             dev: None,
+            card: None,
         });
         if st.alerts.len() > 50 {
             st.alerts.remove(0);
@@ -413,6 +417,14 @@ impl Core {
         Self::alert(st, "red", text);
         if let Some(a) = st.alerts.last_mut() {
             a.dev = Some(dev.into());
+        }
+    }
+
+    /// A red alert about a card at risk: it goes when that card backs up green.
+    fn alert_card(st: &mut State, card_id: &str, text: impl Into<String>) {
+        Self::alert(st, "red", text);
+        if let Some(a) = st.alerts.last_mut() {
+            a.card = Some(card_id.into());
         }
     }
 
@@ -533,15 +545,17 @@ impl Core {
         st.ignored.remove(&devs);
         if let Some(c) = st.cards.remove(&devs) {
             st.queue.retain(|d| d != &devs);
-            if c.state == CardState::Running {
-                Self::alert(&mut st, "red", format!("Card {} removed during backup", c.label));
+            // After CARD DONE the card has been read in full: pulling it is expected.
+            let read_done = st.run.as_ref().is_some_and(|r| r.dev == devs && r.phase == "card_done");
+            if c.state == CardState::Running && !read_done {
+                Self::alert_card(&mut st, &c.card_id, format!("Card {} removed during backup", c.label));
             }
             self.ops.detach(&c.mount);
         }
         if st.vault.as_ref().map(|v| v.dev == devs) == Some(true) {
             let v = st.vault.take().unwrap();
-            if st.run.is_some() {
-                Self::alert(&mut st, "red", "Vault removed during backup");
+            if let Some(id) = st.run.as_ref().map(|r| r.card_id.clone()) {
+                Self::alert_card(&mut st, &id, "Vault removed during backup");
             }
             self.ops.detach(&v.mount);
             // Cards present now wait for a vault again.
@@ -879,6 +893,7 @@ impl Core {
         match r {
             Ok(o) => {
                 if o.verdict == Verdict::Green {
+                    st.alerts.retain(|a| a.card.as_deref() != Some(card.card_id.as_str()));
                     if let Ok(mut reg) = Registry::load(&self.paths.data_dir) {
                         reg.note_backup(&card.card_id, &vault.marker.vault_id, t);
                         let _ = reg.save(&self.paths.data_dir);
@@ -900,7 +915,12 @@ impl Core {
             Err(e) => {
                 last.verdict = Some(Verdict::Red);
                 last.refused = Some(e.to_string());
-                Self::alert(&mut st, "red", e.to_string());
+                if matches!(e, RunError::VaultFull { .. }) {
+                    // Refused before writing: nothing at risk, so it goes with the card.
+                    Self::alert_dev(&mut st, dev, e.to_string());
+                } else {
+                    Self::alert_card(&mut st, &card.card_id, e.to_string());
+                }
             }
         }
         log_line(&self.paths.data_dir, &json!({"run": last}));

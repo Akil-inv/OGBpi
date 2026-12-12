@@ -440,7 +440,8 @@ and which vaults hold its folder.
 **Interruptions**
 | Event | Result |
 |---|---|
-| Card pulled during stage A | Red "Card removed". Files already verified stay verified; reinserting continues |
+| Card pulled during stage A | Red "Card removed". Files already verified stay verified; reinserting continues. The red alert stays until that card backs up green. Pulling after CARD DONE is expected: no alert |
+| Card pulled after the verdict | Green and Vault full go back to Home (the "Last card" line keeps the result); their alerts go with the card. Red stays until Home is tapped |
 | Read-back fails after the card was removed | That file goes on the recon list: "Re-insert card to finish" |
 | Vault pulled | Red. When the vault returns it is re-adopted and the card retried |
 | Power cut | Next run: leftover `.fo-part` files are removed (the only removal on the vault), a torn last line in `verified.txt` is ignored, and those files are copied again |

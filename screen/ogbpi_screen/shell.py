@@ -373,8 +373,11 @@ class Shell:
         last = (st.get("last") or [None])[0]
         if last and (last.get("finished_at") or 0) > self.verdict_seen:
             present = {c.get("card_id") for c in st.get("cards") or []}
-            if last.get("refused") and last.get("card_id") not in present:
-                # Refused before writing (vault full) and the card is gone: nothing to keep.
+            done = last.get("refused") or last.get("verdict") == "Green"
+            if done and last.get("card_id") not in present:
+                # Card pulled after green, or after a refusal that wrote nothing: back to
+                # Home (its "Last card" line keeps the result). Red stays until Home is
+                # tapped: DO NOT FORMAT has to be seen.
                 self.verdict_seen = last["finished_at"]
             else:
                 return screens.verdict(ctx, last)
