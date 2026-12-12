@@ -45,6 +45,38 @@ def test_burst_best_soft_and_shake():
     assert f == {"a": ["best"], "defocus": ["soft"], "shake_h": ["shake"], "shake_v": ["shake"]}
 
 
+def scene(seed, w=3000, h=2000):
+    """A full-size frame with hard edges (leaves, feathers, a beak) on texture."""
+    rng = np.random.default_rng(seed)
+    a = np.asarray(texture(seed, h, w, spread=20), dtype=np.float32).copy()
+    for _ in range(150):
+        x, y = rng.integers(0, w - 200), rng.integers(0, h - 200)
+        s = int(rng.integers(20, 200))
+        a[y:y + s, x:x + s] = rng.uniform(30, 220)
+    return Image.fromarray(np.clip(a, 0, 255).astype("uint8"))
+
+
+def measure_full(big, blur=0):
+    if blur:
+        big = big.filter(ImageFilter.GaussianBlur(blur))
+    big = big.convert("L")
+    small = big.copy()
+    small.thumbnail(ic.SIZE)
+    return ic.measure(np.asarray(small, dtype=np.float32), (0.5, 0.5), big)
+
+
+def test_a_burst_soft_throughout_has_no_best():
+    im = scene(5)
+    sharp = {"a": measure_full(im), "b": measure_full(im, 1.5), "c": measure_full(im, 3)}
+    assert sharp["a"]["edge"] < 3 < ic.SOFT_EDGE < sharp["c"]["edge"]
+    assert ic.flags({"photos": sharp}, [list(sharp)])["a"] == ["best"]
+    # Missed focus on every frame: the sharpest of them is still soft, so not "best".
+    soft = {"a": measure_full(im, 2.5), "b": measure_full(im, 3), "c": measure_full(im, 4)}
+    f = ic.flags({"photos": soft}, [list(soft)])
+    assert not any("best" in v for v in f.values())
+    assert all("soft" in f[k] for k in soft)
+
+
 def test_exposure_and_soft_outside_bursts_needs_enough_photos():
     ph = {f"p{i}": measure(texture(i)) for i in range(8)}
     ph["blown"] = measure(texture(20, mean=245, spread=30))

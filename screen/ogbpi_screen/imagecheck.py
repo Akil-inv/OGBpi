@@ -12,10 +12,15 @@ Measures, per photo:
   hi, lo  share of the frame that is clipped white / crushed black
   hi_af   share clipped white in the focus region
   mean    mean brightness of the frame (0-255)
+  edge    focus at full resolution: the median width, in pixels, of the strongest edges in
+          the focus region (a step from dark to light). In focus about 2-3 px; blurred wider.
+          None when the region has too few clear edges to say (smooth sky, bokeh)
 
-"Soft" is never an absolute number (it depends on the subject, lens and ISO): a frame
-is soft when it is much less sharp than the best frame of its burst, or, outside a
-burst, than most photos of the same backup. "Shake?" only within a burst (it needs the
+"Soft": a frame much less sharp than the best frame of its burst, or, outside a burst,
+than most photos of the same backup; or, at full resolution, edges wider than SOFT_EDGE
+at the focus point, so the sharpest frame of a burst that is soft throughout is not
+called best. The 1000 px copy alone cannot see focus: a frame missed by a few pixels
+looks the same at an eighth of its size. "Shake?" only within a burst (it needs the
 same scene, sharp, to compare with), and only as a hint.
 
 Results on the boot card next to the light checks: <session>.img.json, written as the
@@ -32,7 +37,7 @@ from PIL import Image
 
 from . import thumbs
 
-VERSION = 1
+VERSION = 2
 SIZE = (1024, 1024)
 SAVE_EVERY = 20
 RAW_EXT = (".nef", ".nrw", ".dng", ".cr2", ".cr3", ".arw", ".raf", ".orf", ".rw2")
@@ -46,6 +51,8 @@ DARK_LO = 0.25          # ... with a quarter of it crushed black
 SOFT_IN_BURST = 0.40    # below 40% of the burst's best
 SOFT_IN_SESSION = 0.25  # below 25% of the session's median (needs SESSION_MIN photos)
 SESSION_MIN = 8
+SOFT_EDGE = 4.5         # px: edges at the focus point wider than this are soft (in focus: 2-3)
+EDGE_MIN = 20           # clear edges needed to judge
 SHAKE_RATIO = 1.6       # detail lost in the worst direction / in the best direction
 
 
@@ -54,17 +61,63 @@ def _np():
     return numpy
 
 
-def grey(path):
-    """The photo's preview as a float grey array about 1000 px wide, or None."""
+def grey(path, full=False):
+    """The photo's preview as a float grey array about 1000 px wide, or None.
+
+    full: (that array, the full-size grey PIL image), for the focus check.
+    """
     data = thumbs.preview_bytes(path)
     if not data:
-        return None
+        return (None, None) if full else None
     im = Image.open(io.BytesIO(data))
-    im.draft("L", SIZE)
-    im = im.convert("L")
-    im.thumbnail(SIZE, Image.Resampling.BILINEAR)
+    im.draft("L", im.size if full else SIZE)  # grey decode only, no colour
+    big = im.convert("L")
+    small = big.copy()
+    small.thumbnail(SIZE, Image.Resampling.BILINEAR)
     np = _np()
-    return np.asarray(im, dtype=np.float32)
+    g = np.asarray(small, dtype=np.float32)
+    return (g, big) if full else g
+
+
+def edge_width(r, n=300, reach=8):
+    """Median width (px) of the strongest edges in grey array r, or None if too few.
+
+    Edges are found on a 4x smaller copy (noise averages out), then each is measured on
+    the full-size pixels across it: its contrast / the biggest one-pixel step (lightly
+    smoothed so noise does not pass for a step). A clean step is about 2 px.
+    """
+    np = _np()
+    f = 4
+    h4, w4 = r.shape[0] // f, r.shape[1] // f
+    if h4 < 8 or w4 < 8:
+        return None
+    s = r[:h4 * f, :w4 * f].reshape(h4, f, w4, f).mean(axis=(1, 3))
+    gx = np.zeros_like(s)
+    gy = np.zeros_like(s)
+    gx[:, 1:-1] = s[:, 2:] - s[:, :-2]
+    gy[1:-1, :] = s[2:, :] - s[:-2, :]
+    mag = np.hypot(gx, gy)
+    m = reach // f + 1
+    mag[:m, :] = mag[-m:, :] = 0
+    mag[:, :m] = mag[:, -m:] = 0
+    widths, used = [], set()
+    for k in np.argsort(mag, axis=None)[::-1][:n * 4]:
+        if mag.flat[k] < 12:
+            break
+        y, x = divmod(int(k), w4)
+        if (y // 3, x // 3) in used:  # one edge per neighbourhood
+            continue
+        used.add((y // 3, x // 3))
+        cy, cx = y * f + f // 2, x * f + f // 2
+        p = r[cy, cx - reach:cx + reach + 1] if abs(gx[y, x]) >= abs(gy[y, x]) else r[cy - reach:cy + reach + 1, cx]
+        contrast = abs(float(p[-3:].mean() - p[:3].mean()))
+        if contrast < 40:
+            continue
+        step = float(np.abs(np.diff(np.convolve(p, [0.25, 0.5, 0.25], "valid"))).max())
+        widths.append(contrast / max(step, 1e-3))
+        if len(widths) >= n:
+            break
+    return round(float(np.median(widths)), 2) if len(widths) >= EDGE_MIN else None
 
 
 def _lap(g):
@@ -93,9 +146,15 @@ def focus_box(g, af=None):
     return (*box, False)
 
 
-def measure(g, af=None):
+def measure(g, af=None, big=None):
+    """Measures of grey array g (about 1000 px); big: the full-size PIL image, for focus."""
     np = _np()
     y0, y1, x0, x1, from_af = focus_box(g, af)
+    edge = None
+    if big is not None:
+        sx, sy = big.size[0] / g.shape[1], big.size[1] / g.shape[0]
+        crop = big.crop((int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)))
+        edge = edge_width(np.asarray(crop, dtype=np.float32))
     r = g[y0:y1, x0:x1]
     lap = _lap(r)
     gx = np.abs(r[:, 1:] - r[:, :-1]).mean()
@@ -110,6 +169,7 @@ def measure(g, af=None):
         "lo": round(float((g <= 5).mean()), 4),
         "hi_af": round(float((r >= 250).mean()), 4),
         "mean": round(float(g.mean()), 1),
+        "edge": edge,
         "af": from_af,
         "box": [round(x0 / g.shape[1], 3), round(y0 / g.shape[0], 3),
                 round(x1 / g.shape[1], 3), round(y1 / g.shape[0], 3)],
@@ -192,8 +252,9 @@ def analyse_session(vault, rel, files, out_dir, should_stop=lambda: False, on_ph
                 return res
             p = os.path.join(base, name)
             try:
-                g = grey(p)
-                m = measure(g, af.get(p)) if g is not None and min(g.shape) >= 32 else None
+                g, big = grey(p, full=True)
+                m = measure(g, af.get(p), big) if g is not None and min(g.shape) >= 32 else None
+                big = None
             except (OSError, ValueError, MemoryError) as e:
                 m = {"error": str(e)[:200]}
             res["photos"][stem] = m or {"error": "no preview"}
@@ -206,10 +267,14 @@ def analyse_session(vault, rel, files, out_dir, should_stop=lambda: False, on_ph
 
 # ---- flags (cheap: worked out when shown) --------------------------------------------------------
 
+def _soft_edge(m):
+    return bool(m.get("edge")) and m["edge"] > SOFT_EDGE
+
+
 def flags(img, bursts):
     """{stem: [flags]} from a session's measures. bursts: [[stem, ...], ...] (light checks).
 
-    Flags: best (sharpest of its burst), soft, shake, blown, dark.
+    Flags: best (sharpest of its burst, and in focus), soft, shake, blown, dark.
     """
     photos = {s: m for s, m in ((img or {}).get("photos") or {}).items() if m and "sharp" in m}
     out = {s: [] for s in photos}
@@ -225,18 +290,25 @@ def flags(img, bursts):
         if len(members) < 2:
             continue
         ok = [s for s in members if "blown" not in out[s]] or members
-        best = max(ok, key=lambda s: photos[s]["sharp"])
-        out[best].insert(0, "best")
-        top = photos[best]["sharp"]
+        if all(photos[s].get("edge") for s in ok):  # full-size focus, when every frame has it
+            sharpest = min(ok, key=lambda s: (photos[s]["edge"], -photos[s]["sharp"]))
+        else:
+            sharpest = max(ok, key=lambda s: photos[s]["sharp"])
+        top = photos[sharpest]["sharp"]
         for s in members:
-            if s != best and photos[s]["sharp"] < SOFT_IN_BURST * top:
+            if s != sharpest and photos[s]["sharp"] < SOFT_IN_BURST * top:
                 out[s].append("soft")
+        if not _soft_edge(photos[sharpest]):
+            out[sharpest].insert(0, "best")
     sharp = sorted(m["sharp"] for m in photos.values())
     if len(sharp) >= SESSION_MIN:
         median = sharp[len(sharp) // 2]
         for s, m in photos.items():
             if s not in in_burst and m["sharp"] < SOFT_IN_SESSION * median:
                 out[s].append("soft")
+    for s, m in photos.items():  # out of focus at full size, whatever the others look like
+        if _soft_edge(m) and "soft" not in out[s]:
+            out[s].append("soft")
     for b in bursts or []:
         members = [s for s in b if s in photos]
         best = next((s for s in members if "best" in out.get(s, [])), None)

@@ -926,6 +926,13 @@ Wi-Fi, so not in Flight mode): backups, grid with the badges, Flagged filter, th
 full-size preview with the phone's own pinch-zoom, findings and Keep / Reject (kept
 like the rig's marks). Only files in a session's manifest are served; read-only.
 
+**Focus at full size.** "Best of a burst" compared frames on a 1000 px copy, where a
+miss of a few pixels doesn't show: a burst soft throughout still got a BEST. Now each
+photo is also measured on the full-size preview around the focus point: the median
+width of its strongest edges (in focus about 2-3 px). Wider than 4.5 px is SOFT, and
+the sharpest frame of a burst is BEST only if it passes. 4.5 px is set from synthetic
+tests, not yet from real photos. No clear edges at the focus point (sky, bokeh): not judged.
+
 Needs `python3-numpy` (installed by install.sh); without it the light checks still run
 and an amber alert says the image checks can't.
 

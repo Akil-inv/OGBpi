@@ -307,13 +307,18 @@ class App:
         parts = [BADGES[f][0] for f in ORDER if f in fl]
         m = self.img.get(st) or {}
         burst = [b for b in self.bursts.get(st) or [] if "sharp" in (self.img.get(b) or {})]
+        where = " at the AF point" if m.get("af") else ""
         if "sharp" in m and len(burst) > 1:
             top = max(self.img[b]["sharp"] for b in burst)
-            where = " at the AF point" if m.get("af") else ""
             if "best" in fl:
-                parts.append(f"sharpest of {len(burst)}{where}")
-            elif top:
-                parts.append(f"{100 * m['sharp'] / top:.0f}% of the best frame's detail{where}")
+                parts.append(f"sharpest of {len(burst)}")
+            elif top and m["sharp"] < top:
+                parts.append(f"{100 * m['sharp'] / top:.0f}% of the sharpest frame's detail")
+        if m.get("edge"):  # full-size focus: about 2-3 px in focus
+            soft = m["edge"] > imagecheck.SOFT_EDGE
+            parts.append(f"edges {m['edge']:.1f} px{where}" + (", in focus 2-3" if soft else ""))
+        elif where and parts:
+            parts[-1] += where
         p = self.places.get(st)
         if p:
             parts.append(f"{p[0]:.5f}, {p[1]:.5f}")

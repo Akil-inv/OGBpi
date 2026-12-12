@@ -63,6 +63,7 @@ class PhotoSource:
                 continue
             seen[st] = len(photos)
             photos.append({"stem": st, "files": [f], "flags": flags.get(st, []), "place": places.get(st),
+                           "edge": ((img or {}).get("photos", {}).get(st) or {}).get("edge"),
                            "mark": mk.get(st), "mf": st in mf})
         for p in photos:  # show the JPEG of a pair (smaller, no TIFF to parse)
             p["files"].sort(key=lambda f: 0 if f.lower().endswith((".jpg", ".jpeg")) else 1)
@@ -165,6 +166,7 @@ function view(i){idx=i;const p=shown[i];$('list').style.display='none';$('v').st
   const full=$('full');full.src=img(p.files[0],'view');const hi=new Image();hi.onload=()=>{if(shown[idx]===p)full.src=hi.src};
   hi.src=img(p.files[0],'full');
   $('info').innerHTML=p.flags.map(f=>'<span>'+label[f]+'</span>').join('')+(p.mf?'<span>Manual focus</span>':'')+
+    (p.edge?'<span>focus: edges '+p.edge.toFixed(1)+' px'+(p.edge>%s?' (in focus 2-3)':'')+'</span>':'')+
     (p.place?'<span>📍 '+p.place[0].toFixed(5)+', '+p.place[1].toFixed(5)+'</span>':'')+
     '<span style="color:#888">pinch to zoom · full size</span>';
   $('keep').className=p.mark=='keep'?'on':'';$('rej').className=p.mark=='reject'?'on':'';window.scrollTo(0,0);}
@@ -175,6 +177,8 @@ async function mark(v){const p=shown[idx];const nv=p.mark==v?null:v;
 function up(){if($('v').style.display!='none')grid();else home();}
 home();
 </script></body></html>"""
+PAGE = PAGE.replace("p.edge>%s", f"p.edge>{imagecheck.SOFT_EDGE}")
+
 
 
 def handle_get(src, path, params):
