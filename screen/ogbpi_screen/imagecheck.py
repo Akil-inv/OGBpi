@@ -79,7 +79,7 @@ def grey(path, full=False):
     return (g, big) if full else g
 
 
-def edge_width(r, n=300, reach=8):
+def edge_width(r, n=300, reach=8, min_contrast=40, counts=False):
     """Median width (px) of the strongest edges in grey array r, or None if too few.
 
     Edges are found on a 4x smaller copy (noise averages out), then each is measured on
@@ -111,13 +111,14 @@ def edge_width(r, n=300, reach=8):
         cy, cx = y * f + f // 2, x * f + f // 2
         p = r[cy, cx - reach:cx + reach + 1] if abs(gx[y, x]) >= abs(gy[y, x]) else r[cy - reach:cy + reach + 1, cx]
         contrast = abs(float(p[-3:].mean() - p[:3].mean()))
-        if contrast < 40:
+        if contrast < min_contrast:
             continue
         step = float(np.abs(np.diff(np.convolve(p, [0.25, 0.5, 0.25], "valid"))).max())
         widths.append(contrast / max(step, 1e-3))
         if len(widths) >= n:
             break
-    return round(float(np.median(widths)), 2) if len(widths) >= EDGE_MIN else None
+    w = round(float(np.median(widths)), 2) if len(widths) >= EDGE_MIN else None
+    return (w, len(widths)) if counts else w
 
 
 def _lap(g):
@@ -204,6 +205,8 @@ def stems(files):
     """{stem: the file to analyse}: one per photo; of a RAW+JPEG pair, the JPEG (no TIFF to parse)."""
     out = {}
     for name in files:
+        if os.path.basename(name).startswith("._"):
+            continue  # a Mac's resource-fork file, not a photo
         stem, ext = os.path.splitext(name)
         ext = ext.lower()
         if stem not in out or (ext in (".jpg", ".jpeg") and os.path.splitext(out[stem])[1].lower() in RAW_EXT):
