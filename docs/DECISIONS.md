@@ -917,6 +917,15 @@ current one). Never written into the photo files: that would change what was pro
   (manual focus, JPEG only, clock, frames missing before this card).
 Check results go once a session is fully measured, then only what changes.
 
+**Zoom.** The rig's touchscreen (ADS7846, resistive) reports one point: no pinch. On the
+rig: 100% / 50% of the embedded full-size preview, starting at the AF point, moved with
+a one-finger drag (applied when the finger lifts; a touch that moves 20 px or more is
+a drag, not a tap). On a phone: the mirror's web server also serves `/photos/` (same
+access as the mirror: Tailscale devices or a paired device; needs the mirror on and
+Wi-Fi, so not in Flight mode): backups, grid with the badges, Flagged filter, the
+full-size preview with the phone's own pinch-zoom, findings and Keep / Reject (kept
+like the rig's marks). Only files in a session's manifest are served; read-only.
+
 Needs `python3-numpy` (installed by install.sh); without it the light checks still run
 and an amber alert says the image checks can't.
 

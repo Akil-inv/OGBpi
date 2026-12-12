@@ -13,6 +13,7 @@ import hashlib
 import io
 import os
 import struct
+import threading
 
 from PIL import Image
 
@@ -131,7 +132,7 @@ class Cache:
         if im is not None:
             try:
                 os.makedirs(os.path.dirname(cached), exist_ok=True)
-                tmp = cached + ".tmp"
+                tmp = f"{cached}.{os.getpid()}.{threading.get_ident()}.tmp"
                 im.save(tmp, "JPEG", quality=82)
                 os.replace(tmp, cached)
             except OSError:

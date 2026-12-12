@@ -173,6 +173,7 @@ class App:
 
     def draw_grid(self, c):
         vp = self.vault()
+        self.marks = marks.load(self.marks_root(), self.api.vault_id, self.session)  # the phone may mark too
         n = len(self.files)
         pages = max(1, (n + GRID - 1) // GRID)
         self.page = max(0, min(self.page, pages - 1))
@@ -255,6 +256,7 @@ class App:
 
     def draw_viewer(self, c):
         vp = self.vault()
+        self.marks = marks.load(self.marks_root(), self.api.vault_id, self.session)
         name = self.files[self.index]
         path = os.path.join(vp, self.session, name)
         im = self.api.thumb(path, "view")

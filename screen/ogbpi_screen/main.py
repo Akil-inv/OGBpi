@@ -20,7 +20,7 @@ try:
 except ImportError:
     tomllib = None
 
-from . import outputs, touch
+from . import outputs, touch, webphotos
 from .model import Gate, read_status
 from .shell import Shell
 from .thumbs import Cache
@@ -228,6 +228,7 @@ def main(argv=None):
                     try:
                         mirror = outputs.Mirror(int(want["port"]), want["code"],
                                                 paired_file=os.path.join(screen_data, "mirror-paired.json"))
+                        mirror.photos = webphotos.PhotoSource(shell)
                         outs.append(mirror)
                         log("mirror on, port", want["port"])
                     except OSError as e:

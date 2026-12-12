@@ -26,6 +26,7 @@ import os
 import queue
 import secrets
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image, ImageChops
@@ -128,6 +129,7 @@ PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
 img{width:min(100vw,150vh);height:auto;image-rendering:auto;touch-action:manipulation;border-radius:8px}
 #s{position:fixed;bottom:6px;left:10px}</style></head>
 <body><div id="w"><img id="i" alt="screen"></div><div id="s">connecting…</div>
+<a href="/photos/" style="position:fixed;bottom:6px;right:10px;color:#5aa5ff">Photos (pinch to zoom) ›</a>
 <script>
 const img=document.getElementById('i'), st=document.getElementById('s');
 let seq=0;
@@ -185,6 +187,7 @@ class Mirror:
         self.cond = threading.Condition()
         self.seq = 0
         self.png = b""
+        self.photos = None  # webphotos.PhotoSource: the photos pages (set by the screen)
         mirror = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -226,6 +229,20 @@ class Mirror:
                     return self.deny()
                 if not self.allowed():
                     return self.deny()
+                if path == "/photos":
+                    self.send_response(301)
+                    self.send_header("Location", "/photos/")
+                    self.end_headers()
+                    return
+                if path.startswith("/photos/") and mirror.photos is not None:
+                    from . import webphotos
+                    qs = {k: v[0] for k, v in urllib.parse.parse_qs(q).items()}
+                    try:
+                        r = webphotos.handle_get(mirror.photos, path, qs)
+                    except Exception:  # noqa: BLE001 - one bad request must not stop the server
+                        r = (500, "text/plain", b"error")
+                    if r is not None:
+                        return self.send(*r)
                 if path == "/":
                     body = PAGE.encode()
                     self.send_response(200)
@@ -253,10 +270,26 @@ class Mirror:
                     self.send_response(404)
                     self.end_headers()
 
+            def send(self, code, ctype, body):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "private, max-age=3600" if ctype == "image/jpeg" else "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
             def do_POST(self):
                 if not self.allowed():
                     return self.deny()
                 n = int(self.headers.get("Content-Length", "0") or 0)
+                if self.path.startswith("/photos/") and mirror.photos is not None:
+                    from . import webphotos
+                    body = self.rfile.read(min(n, 4096)).decode(errors="replace")
+                    try:
+                        r = webphotos.handle_post(mirror.photos, self.path, body)
+                    except Exception:  # noqa: BLE001
+                        r = (500, "text/plain", b"error")
+                    return self.send(*(r or (404, "text/plain", b"not found")))
                 body = self.rfile.read(min(n, 64)).decode(errors="replace")
                 try:
                     x, y = (int(v) for v in body.split(","))
