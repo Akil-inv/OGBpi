@@ -86,6 +86,10 @@ def check_session(files, tags, copied_at, clock_ok):
     manual, jpeg_only, frames, times = [], [], {}, []
     cameras = {}
     newest = None
+    # A JPEG with a RAW of the same name next to it is never "JPEG only", whatever
+    # its Quality tag says (not yet seen how each camera marks RAW+JPEG).
+    raws = {os.path.splitext(n)[0].lower() for n in files
+            if os.path.splitext(n)[1].lower() in (".nef", ".nrw", ".dng")}
     for name in files:
         t = tags.get(name) or {}
         cam = " ".join(str(t.get(k) or "") for k in ("Model", "SerialNumber")).strip() or "camera"
@@ -95,7 +99,7 @@ def check_session(files, tags, copied_at, clock_ok):
             manual.append(name)
         q = str(t.get("Quality") or "").strip().lower()
         ext = os.path.splitext(name)[1].lower()
-        if q and "raw" not in q and ext in (".jpg", ".jpeg"):
+        if q and "raw" not in q and ext in (".jpg", ".jpeg") and os.path.splitext(name)[0].lower() not in raws:
             jpeg_only.append(name)
         k = frame_key(name)
         if k is not None:

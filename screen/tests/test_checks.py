@@ -104,3 +104,9 @@ def test_shell_raises_each_finding_once(tmp_path):
     assert [a["text"] for a in sh.local_alerts] == ["2 photos in manual focus (NIKON D750)"]
     sh.load_checks()
     assert len(sh.local_alerts) == 1
+
+
+def test_a_jpeg_with_its_raw_beside_it_is_not_jpeg_only():
+    files = ["DCIM/101NZ8W_/NZ8_0032.NEF", "DCIM/101NZ8W_/NZ8_0032.JPG", "DCIM/101NZ8W_/NZ8_0033.JPG"]
+    tg = {f: {"Model": "NIKON Z 8", "Quality": "Fine"} for f in files}
+    assert checks.check_session(files, tg, T0, clock_ok=False)["jpeg_only"] == [files[2]]
