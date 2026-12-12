@@ -821,3 +821,37 @@ fn vault_full_then_swap_the_card_backs_up_to_the_new_vault() {
     assert_eq!(t.status()["last"][0]["verdict"], "Green");
     assert!(t.root("sdc1").join("DUMPS").exists());
 }
+
+#[test]
+fn review_notes_are_appended_never_rewritten() {
+    let (t, _c, session) = backed_up(2);
+    let name = session.file_name().unwrap().to_str().unwrap().to_string();
+    let log = session.join(".offload/review.jsonl");
+    t.core
+        .review_note(&name, &[json!({"kind": "mark", "file": "DCIM/100NCZ_8/DSC_0001", "mark": "reject"})])
+        .unwrap();
+    let first = fs::read_to_string(&log).unwrap();
+    t.core
+        .review_note(
+            &name,
+            &[
+                json!({"kind": "mark", "file": "DCIM/100NCZ_8/DSC_0001", "mark": null}),
+                json!({"kind": "checks", "file": "DCIM/100NCZ_8/DSC_0002", "flags": ["soft"]}),
+            ],
+        )
+        .unwrap();
+    let all = fs::read_to_string(&log).unwrap();
+    assert!(all.starts_with(&first), "earlier lines stay as they were");
+    assert_eq!(all.lines().count(), 3);
+    assert!(all.lines().all(|l| serde_json::from_str::<Value>(l).unwrap()["at"].is_u64()));
+    // Refused: outside the session, unknown kinds and marks, no vault.
+    for bad in [
+        json!({"kind": "mark", "file": "../x", "mark": "keep"}),
+        json!({"kind": "mark", "file": "a", "mark": "delete"}),
+        json!({"kind": "move", "file": "a"}),
+    ] {
+        assert!(t.core.review_note(&name, &[bad]).is_err());
+    }
+    assert!(t.core.review_note("../etc", &[json!({"kind": "mark", "file": "a", "mark": "keep"})]).is_err());
+    assert_eq!(fs::read_to_string(&log).unwrap(), all);
+}

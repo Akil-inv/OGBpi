@@ -740,6 +740,46 @@ impl Core {
         Ok(json!({"ok": true}))
     }
 
+    /// Review notes from the screen, added to `<session>/.offload/review.jsonl`: one line
+    /// per note, never rewritten (the last line about a file is the current one).
+    /// `mark`: keep / reject / null (cleared). `checks`: what the shot checks measured.
+    pub fn review_note(&self, session: &str, notes: &[Value]) -> Result<Value, String> {
+        if session.is_empty() || session.contains('/') || session.starts_with('.') {
+            return Err("bad session name".into());
+        }
+        if notes.is_empty() || notes.len() > 2000 {
+            return Err("1 to 2000 notes".into());
+        }
+        let at = now();
+        let mut lines = Vec::with_capacity(notes.len());
+        for n in notes {
+            let file = n["file"].as_str().ok_or("note without file")?;
+            if file.is_empty() || file.starts_with('/') || file.split('/').any(|p| p == ".." || p == ".") {
+                return Err(format!("bad file {file:?}"));
+            }
+            match n["kind"].as_str() {
+                Some("mark") => {
+                    if !(n["mark"].is_null() || n["mark"] == "keep" || n["mark"] == "reject") {
+                        return Err("mark is keep, reject or null".into());
+                    }
+                }
+                Some("checks") => {}
+                _ => return Err("kind is mark or checks".into()),
+            }
+            let mut n = n.clone();
+            n["at"] = json!(at);
+            lines.push(n.to_string());
+        }
+        let st = self.st.lock().unwrap();
+        let vault = st.vault.as_ref().ok_or("no vault")?;
+        let dir = vault.root.join("DUMPS").join(session).join(".offload");
+        if !dir.is_dir() {
+            return Err("no such session".into());
+        }
+        fsutil::append_line_durable(&dir.join("review.jsonl"), &lines.join("\n")).map_err(|e| e.to_string())?;
+        Ok(json!({"ok": true, "written": lines.len()}))
+    }
+
     /// Close the vault so it can be unplugged: to swap in one with more space, or to
     /// back up someone else's cards to their own disk. Not while a backup runs.
     /// Cards still in wait for the next vault; one that didn't finish (vault full,

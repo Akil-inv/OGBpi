@@ -94,7 +94,9 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
 /// If the file ends with a torn line (power cut mid-write), a newline is written
 /// first so the torn line stays on its own and is ignored by readers.
 pub fn append_line_durable(path: &Path, line: &str) -> io::Result<()> {
-    debug_assert!(!line.contains('\n'));
+    // One line, or several complete lines written (and fsynced) together: never an
+    // empty line or a trailing newline.
+    debug_assert!(!line.is_empty() && !line.ends_with('\n') && !line.contains("\n\n"));
     if let Some(dir) = path.parent() {
         create_dir_all_durable(dir)?;
     }

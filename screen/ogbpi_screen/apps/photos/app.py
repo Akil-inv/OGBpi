@@ -109,6 +109,8 @@ class App:
             marks.save(self.marks_root(), self.api.vault_id, self.session, self.marks)
         except OSError as e:
             self.api.alert(f"Mark not saved: {e}")
+            return
+        self.api.review_sync(self.session)  # onto the vault as a review note (append-only)
 
     def soft_in_burst(self, name):
         """The other frames of this photo's burst flagged soft or shake (never the best)."""

@@ -318,6 +318,7 @@ class ChecksRunner:
                 return
             self.proc = None
             self.shell.load_checks()
+            self.shell.review_sync()
             if rc in (2, 3) and not self.warned:
                 self.warned = True
                 missing = "exiftool" if rc == 2 else "numpy"

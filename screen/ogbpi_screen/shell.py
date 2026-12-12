@@ -19,7 +19,7 @@ try:
 except ImportError:  # Python < 3.11
     tomllib = None
 
-from . import checks, kit, screens
+from . import checks, kit, review, screens
 from .kit import RX0, RX1, SPLIT, Canvas
 from .model import clock as real_clock
 from .model import session_files
@@ -103,6 +103,9 @@ class Api:
 
     def checks_dir(self):
         return self.shell.checks_dir()
+
+    def review_sync(self, only=None):
+        return self.shell.review_sync(only)
 
     @property
     def vault_id(self):
@@ -296,6 +299,16 @@ class Shell:
                 os.replace(tmp, seen_file)
             except OSError:
                 pass
+
+    def review_sync(self, only=None):
+        """Marks and check results onto the vault as review notes (only what changed)."""
+        v = (self.status or {}).get("vault") or {}
+        try:
+            return review.sync(self.gate, v.get("path"), self.checks_dir(),
+                               os.path.join(self.data_dir, "apps", "photos", "marks"), self.vault_id(), only)
+        except (OSError, ValueError) as e:
+            self.log("review notes:", e)
+            return 0
 
     def local_alert(self, text, level="amber", detail=""):
         self.local_alerts.append({"level": level, "text": text, "detail": detail, "at": int(time.time()),

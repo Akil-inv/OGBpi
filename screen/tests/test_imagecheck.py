@@ -135,3 +135,45 @@ def test_run_measures_every_photo_places_them_and_never_writes_to_the_vault(tmp_
     checks.run(str(vault), str(out), clock_ok=False)
     assert ic.complete(ic.load(str(out), rel), checks.session_files(str(vault), rel))
     assert os.path.exists(geotag.result_path(str(out), rel))
+
+
+class CoreGate:
+    """Stands in for the core: keeps the review notes it was sent, per session."""
+
+    def __init__(self, ok=True):
+        self.notes, self.ok = {}, ok
+
+    def call(self, cmd, **a):
+        assert cmd == "review-note"
+        if not self.ok:
+            return {"ok": False, "error": "no vault"}
+        self.notes.setdefault(a["session"], []).extend(a["notes"])
+        return {"ok": True}
+
+
+def test_review_notes_send_only_what_changed(tmp_path):
+    from ogbpi_screen import review
+    vault, out, mroot = tmp_path / "v", tmp_path / "o", tmp_path / "m"
+    rel = "DUMPS/2026-12-18_0900_Z8"
+    sess = vault / rel
+    (sess / ".offload").mkdir(parents=True)
+    files = [f"DCIM/100/DSC_{i}.JPG" for i in range(3)]
+    (sess / ".offload" / "manifest.xxh128").write_text("".join(f"{'0' * 32}  {f}\n" for f in files))
+    out.mkdir()
+    with open(checks.result_path(str(out), rel), "w") as f:
+        json.dump({"version": checks.VERSION, "session": rel, "burst_stems": []}, f)
+    photos = {f"DCIM/100/DSC_{i}": measure(texture(i)) for i in range(3)}
+    ic.save(str(out), rel, {"version": ic.VERSION, "session": rel, "photos": photos})
+    g = CoreGate(ok=False)
+    assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 0   # no vault: nothing marked as sent
+    g.ok = True
+    assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 3
+    assert {n["kind"] for n in g.notes["2026-12-18_0900_Z8"]} == {"checks"}
+    assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 0   # nothing changed
+    marks.save(str(mroot), "v1", rel, {"DCIM/100/DSC_1": "reject"})
+    assert review.sync(g, str(vault), str(out), str(mroot), "v1", only=rel) == 1
+    marks.save(str(mroot), "v1", rel, {})
+    assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 1
+    last = g.notes["2026-12-18_0900_Z8"][-1]
+    assert last == {"kind": "mark", "file": "DCIM/100/DSC_1", "mark": None}
+    assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 0

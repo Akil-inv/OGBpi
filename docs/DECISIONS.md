@@ -119,7 +119,7 @@ The split is by role:
 | Area | Decision |
 |---|---|
 | Code layout | One Cargo workspace: shared core crate (status schema, config, journals, upload-rule types) + programs `fo-engine`, `fo-ctl`, `fo-health`. Python package for screen, checks, geotag |
-| Source of truth | Plain, append-only files on the vault: per-card ledger (`verified.txt`, `recon.json`) and per-session `.xxh128` manifests and `owner.jsonl`, plus check results, `marks.json`, XMP sidecars. Travel to the NAS with the photos |
+| Source of truth | Plain, append-only files on the vault: per-card ledger (`verified.txt`, `recon.json`) and per-session `.xxh128` manifests, `owner.jsonl` and `review.jsonl` (marks and check results). Travel to the NAS with the photos. XMP sidecars, if wanted, are made from `review.jsonl` later (on the NAS), never written on the vault |
 | Fast lookups | SQLite index on the boot card data partition. Always rebuildable from the vault files |
 | How parts talk | `status.json` (versioned schema), heartbeat files, journals. Requests only through `fo-ctl`. No network sockets on the rig |
 | Config | One TOML setup file (`ogbpi.toml`): users and settings, read-only to the core and L3. Shot-check thresholds live in config, so tuning doesn't need code changes |
@@ -904,6 +904,13 @@ photos, so it carries on where it stopped). `imagecheck.py`, `geotag.py`, `marks
 | Review | Grid "Flagged" filter; viewer Keep / Reject; on the best frame "Reject N soft" (never the best, which is marked Keep) | Marks on the boot card only: `<data>/screen/apps/photos/marks/<vault>/<session>.json`. Nothing on the vault changes, nothing is deleted |
 | Zoom | 100% of the embedded full-size preview around the AF point (else the sharpest area) | "100%" in the viewer |
 | Geotag | Every `.gpx` in any backup (put it on any card); nearest point within 2 min of the photo's UTC time (camera's OffsetTimeOriginal, else the rig's zone) | Lat/lon in the viewer; count in the grid line |
+
+**Review notes on the vault (item 13, as metadata):** every mark and every photo's
+check results are appended by the core to `<session>/.offload/review.jsonl`, one JSON
+line per photo and change, never rewritten (the last line about a file is the current
+one). Marks go at once; check results once a session is fully measured, and again only
+for photos whose results change (e.g. a GPX arrives). What to make of them (XMP for
+Bridge, a NAS catalogue) is decided later.
 
 Needs `python3-numpy` (installed by install.sh); without it the light checks still run
 and an amber alert says the image checks can't.
