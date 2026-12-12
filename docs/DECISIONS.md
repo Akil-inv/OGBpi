@@ -876,10 +876,10 @@ Built before the 18 Dec trip: the checks that read only the camera's data
 | Check | Shown as |
 |---|---|
 | Manual focus | Amber alert per card; "MF" badge on the grid |
-| Camera set to JPEG only (from the camera's Quality setting, never from missing files) | Amber alert per card |
+| Camera set to JPEG only (from the camera's Quality setting, never from missing files; a JPEG with its RAW beside it, or shot before that camera's newest RAW, doesn't count) | Amber alert per card |
 | Camera clock ahead of the rig (only when the rig's clock is trusted) | Amber alert per card |
 | Bursts (3+ frames under a second apart) | "×N" badge on the first frame; count on the grid |
-| Frames missing between two cards of one camera | Amber alert ("on a card not backed up yet, or deleted in the camera") |
+| Frames missing between two cards of one camera (numbers compared within one DCIM folder; files outside DCIM/<nnn> or with no camera model are left out) | Amber alert ("on a card not backed up yet, or deleted in the camera") |
 | Card health: read speed down 40% on the same USB speed, or re-reads | Amber alert |
 | Space forecast from the last 10 real backups | "~N cards" on the vault bar |
 

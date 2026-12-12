@@ -28,7 +28,8 @@ import time
 
 from .model import session_files
 
-VERSION = 1
+VERSION = 2
+RAW_EXT = (".nef", ".nrw", ".dng")
 BURST_GAP_S = 1.0
 BURST_MIN = 3
 CLOCK_AHEAD_S = 600
@@ -57,13 +58,14 @@ def exiftool(paths):
 
 
 def frame_key(rel):
-    """DCIM/100NCZ_8/DSC_3458.NEF -> 1003458 (folder number, then file number), or None."""
+    """DCIM/100NCZ_8/DSC_3458.NEF -> (100, 3458): folder and file number, or None when
+    the file isn't where a camera puts it (DCIM/<3 digits>...)."""
     parts = rel.replace("\\", "/").split("/")
     m = FRAME.search(os.path.splitext(parts[-1])[0])
-    if not m:
+    if not m or len(parts) < 3 or parts[-3].upper() != "DCIM":
         return None
-    f = FOLDER.match(parts[-2]) if len(parts) > 1 else None
-    return (int(f.group(1)) if f else 0) * 10000 + int(m.group(1))
+    f = FOLDER.match(parts[-2])
+    return (int(f.group(1)), int(m.group(1))) if f else None
 
 
 def taken_at(tags):
@@ -89,7 +91,14 @@ def check_session(files, tags, copied_at, clock_ok):
     # A JPEG with a RAW of the same name next to it is never "JPEG only", whatever
     # its Quality tag says (not yet seen how each camera marks RAW+JPEG).
     raws = {os.path.splitext(n)[0].lower() for n in files
-            if os.path.splitext(n)[1].lower() in (".nef", ".nrw", ".dng")}
+            if os.path.splitext(n)[1].lower() in RAW_EXT}
+    last_raw = {}  # camera -> newest RAW's time: JPEGs before it are old settings, not today's
+    for name in files:
+        t = tags.get(name) or {}
+        if os.path.splitext(name)[1].lower() in RAW_EXT:
+            cam = " ".join(str(t.get(k) or "") for k in ("Model", "SerialNumber")).strip() or "camera"
+            ts = taken_at(t)
+            last_raw[cam] = max(last_raw.get(cam, float("-inf")), ts if ts is not None else float("inf"))
     for name in files:
         t = tags.get(name) or {}
         cam = " ".join(str(t.get(k) or "") for k in ("Model", "SerialNumber")).strip() or "camera"
@@ -99,12 +108,14 @@ def check_session(files, tags, copied_at, clock_ok):
             manual.append(name)
         q = str(t.get("Quality") or "").strip().lower()
         ext = os.path.splitext(name)[1].lower()
-        if q and "raw" not in q and ext in (".jpg", ".jpeg") and os.path.splitext(name)[0].lower() not in raws:
+        ts = taken_at(t)
+        after_raw = cam not in last_raw or (ts is not None and ts > last_raw[cam])
+        if (q and "raw" not in q and ext in (".jpg", ".jpeg") and after_raw
+                and os.path.splitext(name)[0].lower() not in raws):
             jpeg_only.append(name)
         k = frame_key(name)
-        if k is not None:
-            frames.setdefault(cam, []).append(k)
-        ts = taken_at(t)
+        if k is not None and cam != "camera":
+            frames.setdefault(f"{cam}\t{k[0]}", []).append(k[1])
         if ts is not None:
             times.append((ts, name))
             newest = ts if newest is None else max(newest, ts)
@@ -142,20 +153,24 @@ def check_session(files, tags, copied_at, clock_ok):
 # ---- across sessions ----------------------------------------------------------------------------
 
 def card_gaps(results):
-    """Gaps between cards of the same camera: [(camera, after_frame, before_frame, session_before)].
+    """Gaps between cards of the same camera, within one DCIM folder:
+    [(camera, folder, after_frame, before_frame, session_before)].
 
     results: {session: result}, sessions named so that they sort by time.
     """
-    by_cam = {}
+    by_key = {}
     for sess in sorted(results):
-        for cam, (lo, hi, _n) in (results[sess].get("frames") or {}).items():
-            by_cam.setdefault(cam, []).append((lo, hi, sess))
+        if (results[sess].get("version") or 0) < 2:
+            continue  # frame numbers counted another way: wait for the re-check
+        for key, (lo, hi, _n) in (results[sess].get("frames") or {}).items():
+            by_key.setdefault(key, []).append((lo, hi, sess))
     out = []
-    for cam, spans in by_cam.items():
+    for key, spans in by_key.items():
+        cam, _, folder = key.partition("\t")
         spans.sort()
         for (lo1, hi1, s1), (lo2, hi2, s2) in zip(spans, spans[1:]):
-            if lo2 > hi1 + 1 and lo2 // 10000 == hi1 // 10000:
-                out.append((cam, hi1, lo2, s2))
+            if lo2 > hi1 + 1:
+                out.append((cam, folder, hi1, lo2, s2))
     return out
 
 
@@ -212,6 +227,12 @@ def pending(vault, out_dir):
             done = os.stat(result_path(out_dir, rel)).st_mtime
         except OSError:
             done = 0
+        if done and done >= mt:
+            try:
+                with open(result_path(out_dir, rel)) as f:
+                    done = done if (json.load(f).get("version") or 0) >= VERSION else 0
+            except (OSError, ValueError, AttributeError):
+                done = 0
         if done < mt:
             todo.append(rel)
     return todo
@@ -292,7 +313,7 @@ def findings(results, history):
         if n:
             out.append((f"mf:{sess}", f"{n} photo{'s' if n != 1 else ''} in manual focus ({cam})",
                         "If not on purpose: check the AF/M switch"))
-        n = len(r.get("jpeg_only") or [])
+        n = len(r.get("jpeg_only") or []) if (r.get("version") or 0) >= 2 else 0
         if n:
             out.append((f"jpeg:{sess}", f"{cam} is set to JPEG only ({n} photo{'s' if n != 1 else ''})",
                         "No RAW files: set image quality to RAW if you want them"))
@@ -302,10 +323,10 @@ def findings(results, history):
             span = f"{h:.0f} h" if h >= 1 else f"{ahead // 60} min"
             out.append((f"clock:{sess}", f"{cam} clock is {span} ahead",
                         "Set the camera's date, time and zone: photos are dated wrong"))
-    for cam, a, b, sess in card_gaps(results):
-        lo, hi = a % 10000 + 1, b % 10000 - 1
+    for cam, folder, a, b, sess in card_gaps(results):
+        lo, hi = a + 1, b - 1
         frames = f"Frame {lo}" if lo == hi else f"Frames {lo}–{hi}"
-        out.append((f"gap:{cam}:{a}:{b}", f"{frames} of the {_model(cam)} are not on the vault",
+        out.append((f"gap:{cam}:{folder}:{a}:{b}", f"{frames} of the {_model(cam)} are not on the vault",
                     "On a card not backed up yet, or deleted in the camera"))
     for label, cid, text in card_health(history):
         out.append((f"card:{cid}:{text}", f"Card {label or cid}: {text.split(':')[0]}",
