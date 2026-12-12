@@ -59,3 +59,16 @@ Optional: panel-mount USB-C for charging, powered USB hub (only if the NVMe powe
   with any bank.
 - NVMe under the Pi (bottom board) or in a dedicated slot: smaller, no USB cable.
   Changes the swappable-vault decision (8 Dec): decide deliberately.
+
+## Screen stays lit after power-off (found 12 Dec)
+
+After a shutdown the Pi is off (red LED), but the 3.5" GPIO screen shows white:
+its backlight is fed from the header's 5 V, which on a Pi 5 comes straight from
+the USB-C input and stays live while the bank is connected. It drains the bank
+and keeps the bank from switching itself off.
+
+- Now: unplug the bank after the shutdown. Measure the draw first (USB meter).
+- Prototype fix: feed the screen's 5 V through a small load switch (or P-MOSFET)
+  driven by the Pi's 3.3 V rail, which is off after a halt with
+  POWER_OFF_ON_HALT=1. About a dollar of parts.
+- Carrier board: screen power behind a load switch on a PMIC-controlled rail.

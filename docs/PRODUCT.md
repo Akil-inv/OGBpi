@@ -62,3 +62,7 @@ board changes those layers, not the backup logic.
   for geotagging, and reads outside temperature (the logger's sensor). Later.
 - Outside temperature sensor on the rig: nice to have, not essential. Chip
   temperature minus outside temperature would measure the case's cooling.
+
+- Every peripheral's power (screen, reader, NVMe) behind a switch that the
+  board turns off at halt. The 3.5" GPIO screen stays lit on the 5 V pin after
+  power-off today (docs/BUILD.md).
