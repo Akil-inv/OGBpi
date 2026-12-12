@@ -134,6 +134,10 @@ say "6. Firmware settings"
 CFG="$BOOT/config.txt"
 if [ -f "$CFG" ]; then
   grep -q '^usb_max_current_enable=1' "$CFG" || printf '\n[all]\n# OGBpi: enough USB current for reader + SSD on the bank\nusb_max_current_enable=1\n' >> "$CFG"
+  # Active Cooler: fan from 40 °C (the default waits until 50).
+  grep -q '^dtparam=fan_temp0=' "$CFG" || printf '\n[all]\n# OGBpi: fan on from 40 C\ndtparam=fan_temp0=40000\n' >> "$CFG"
+  # 3.5" GPIO screen (ILI9486 + XPT2046 touch), landscape. Only added if no piscreen line is there.
+  grep -q '^dtoverlay=piscreen' "$CFG" || printf '\n[all]\n# OGBpi: 3.5" GPIO screen, landscape\ndtoverlay=piscreen,drm,speed=16000000,rotate=90\n' >> "$CFG"
   if grep -q '^dtparam=rtc_bbat_vchg' "$CFG"; then
     warn "dtparam=rtc_bbat_vchg is set in $CFG: the CR2032 is NOT rechargeable. Remove that line."
   fi

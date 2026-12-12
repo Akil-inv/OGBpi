@@ -116,15 +116,26 @@ def main(argv=None):
     if not outs:
         log("no screen found: only the mirror (and --snapshot) will show it")
 
-    tdev = cfg.get("touch_device") or touch.find()
-    tch = None
-    if tdev:
+    cal_path = os.path.join(screen_data, "touch-cal.json")
+
+    def open_touch():
+        """Find the touch controller by name (it may appear after the screen starts)."""
+        tdev = cfg.get("touch_device") or touch.find(cfg.get("touch_name", "ADS7846"))
+        if not tdev:
+            return None
         try:
-            tch = touch.Touch(tdev, cfg.get("touch_swap_xy", False), cfg.get("touch_invert_x", False),
-                              cfg.get("touch_invert_y", False))
-            log("touch", tdev)
+            t = touch.Touch(tdev, touch.load_cal(cal_path), cfg.get("touch_swap_xy", False),
+                            cfg.get("touch_invert_x", False), cfg.get("touch_invert_y", False))
+            log("touch", tdev, "calibrated" if t.cal else "not calibrated yet")
+            return t
         except OSError as e:
             log("touch", tdev, "not usable:", e)
+            return None
+
+    tch = open_touch()
+    next_touch_try = time.time() + 10
+    # No calibration yet: the four-corner calibration comes before anything else.
+    calib = touch.Calibration(cal_path) if tch and not tch.cal else None
 
     light = Backlight(cfg.get("dim_after_s", 120))
     hb_dir = os.path.join(args.run, "hb")
@@ -158,7 +169,31 @@ def main(argv=None):
                 light.wake()
             dirty = True
         # Taps: touch and mirror.
-        taps = [(x, y, False) for x, y in (tch.read() if tch else [])]
+        if tch is None and now >= next_touch_try:
+            tch = open_touch()
+            next_touch_try = now + 10
+            if tch and not tch.cal:
+                calib, dirty = touch.Calibration(cal_path), True
+        try:
+            raw = tch.read_raw() if tch else []
+        except OSError as e:
+            log("touch lost:", e)
+            tch.close()
+            tch, raw = None, []
+        if calib:
+            for rx, ry in raw:
+                light.wake()
+                calib.tap(rx, ry)
+                dirty = True
+            if calib.done:
+                tch.cal = calib.done
+                log("touch calibrated, worst error", round(calib.done["error_px"], 1), "px")
+                calib = None
+            raw = []
+            if mirror:  # the mirror can't calibrate the panel: drop its taps meanwhile
+                while not mirror.taps.empty():
+                    mirror.taps.get_nowait()
+        taps = [(*tch.map(rx, ry), False) for rx, ry in raw]
         if mirror:
             while not mirror.taps.empty():
                 taps.append((*mirror.taps.get_nowait(), True))
@@ -207,7 +242,7 @@ def main(argv=None):
         if shell.armed or (busy and now - last_draw > 0.5):
             dirty = dirty or now - last_draw > 0.5
         if dirty:
-            c = shell.render()
+            c = calib.draw() if calib else shell.render()
             f1 = c.final()
             for o in list(outs):
                 try:
