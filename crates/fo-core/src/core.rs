@@ -898,6 +898,20 @@ impl Core {
                         reg.note_backup(&card.card_id, &vault.marker.vault_id, t);
                         let _ = reg.save(&self.paths.data_dir);
                     }
+                } else {
+                    // One alert per failed card, kept until that card backs up green: the
+                    // red screen can be left, the DO NOT FORMAT reminder can't.
+                    st.alerts.retain(|a| a.card.as_deref() != Some(card.card_id.as_str()));
+                    let n = o.failed.len() + o.recon_left;
+                    let why = if o.card_removed { "card pulled during backup" } else { "files failed" };
+                    Self::alert_card(
+                        &mut st,
+                        &card.card_id,
+                        format!(
+                            "Card {}: DO NOT FORMAT. {n} file(s) not backed up ({why}): re-insert to finish",
+                            card.label
+                        ),
+                    );
                 }
                 if !o.changed.is_empty() {
                     Self::alert(

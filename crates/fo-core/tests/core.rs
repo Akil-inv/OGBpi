@@ -742,7 +742,9 @@ fn card_pulled_mid_copy_alert_stays_until_that_card_backs_up_green() {
     t.core.disk_added(&c).unwrap();
     t.core.wait_idle();
     assert_eq!(t.status()["last"][0]["verdict"], "Red");
-    assert!(reds(&t).iter().any(|a| a.contains("removed during backup")));
+    let r = reds(&t);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!(r[0].contains("DO NOT FORMAT") && r[0].contains("card pulled"), "{r:?}");
     // Back in: the rest is copied, green, and the alert goes.
     fs::rename(&hidden, &root).unwrap();
     t.core.disk_added(&c).unwrap();
