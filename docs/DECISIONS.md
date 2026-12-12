@@ -887,5 +887,24 @@ Runs as its own process at the lowest CPU and disk priority, started by the
 screen only when nothing is copying, no question is open, no vault check is
 running and the rig is under 70 °C; stopped as soon as any of that changes.
 Reads the vault only; results on the boot card (`<data>/screen/checks/<vault>/`).
-Each finding is raised once. The heavy checks (exposure, focus, shake, best
-frame) come after the trip.
+Each finding is raised once.
+
+## Shot checks, second pass (image checks, review, geotag)
+
+Built 12 Dec, same process and same limits as the first pass (lowest priority, only
+when the rig is idle and under 70 °C, stopped at once otherwise; saved every 20
+photos, so it carries on where it stopped). `imagecheck.py`, `geotag.py`, `marks.py`.
+
+| Check | How | Shown as |
+|---|---|---|
+| Exposure | The embedded preview, decoded at ~1000 px: share clipped white in the frame (10%) or around the focus point (5%); very dark frame (mean < 30 with a quarter crushed black) | BLOWN / DARK badge |
+| Sharpness | Variance of the Laplacian around the AF point (Nikon AF data), else the sharpest area | "Soft" only *relative*: under 40% of the best frame of its burst, or, outside bursts, under 25% of the backup's median (8+ photos). Never an absolute number |
+| Shake | Within a burst only: detail kept per direction against the best frame; one direction lost much more than the others (×1.6) | SHAKE? badge (a hint) |
+| Best frame | Sharpest frame of each burst that isn't blown | ★ BEST badge |
+| Review | Grid "Flagged" filter; viewer Keep / Reject; on the best frame "Reject N soft" (never the best, which is marked Keep) | Marks on the boot card only: `<data>/screen/apps/photos/marks/<vault>/<session>.json`. Nothing on the vault changes, nothing is deleted |
+| Zoom | 100% of the embedded full-size preview around the AF point (else the sharpest area) | "100%" in the viewer |
+| Geotag | Every `.gpx` in any backup (put it on any card); nearest point within 2 min of the photo's UTC time (camera's OffsetTimeOriginal, else the rig's zone) | Lat/lon in the viewer; count in the grid line |
+
+Needs `python3-numpy` (installed by install.sh); without it the light checks still run
+and an amber alert says the image checks can't.
+

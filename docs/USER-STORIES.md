@@ -45,9 +45,9 @@ bars in the status pane. Phase: **T** = needed for the 18 Dec trip, **L** = late
 | C2 | As the owner, I see thumbnails of a session and flip through photos full screen | T |
 | C3 | As the owner, I re-verify a card on demand before formatting it if I'm in doubt | T |
 | C4 | As the owner, I correct the owner of a session | T |
-| C5 | As the owner, I see photos flagged soft or shaky and the best of each burst | L (trip subset if time allows) |
-| C6 | As the owner, I mark KEEP / REJECT, and reject the flagged frames of a burst in one tap (never the best frame) | L (trip subset if time allows) |
-| C7 | As the owner, I zoom to 100% around the focus point | L |
+| C5 | As the owner, I see photos flagged soft or shaky and the best of each burst | T (built 12 Dec) |
+| C6 | As the owner, I mark KEEP / REJECT, and reject the flagged frames of a burst in one tap (never the best frame) | T (built 12 Dec; marks on the boot card) |
+| C7 | As the owner, I zoom to 100% around the focus point | T (built 12 Dec) |
 | C8 | As the owner, I see camera-setting warnings (manual focus left on, wrong image quality) after a dump | T (built: first pass, light checks) |
 
 ### D. Rig control

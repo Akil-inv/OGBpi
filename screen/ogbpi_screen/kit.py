@@ -87,6 +87,13 @@ class Canvas:
                                  fill=col(fill) if fill else None,
                                  outline=col(outline) if outline else None, width=s(width))
 
+    def shade(self, x0, y0, x1, y1, alpha=150):
+        """Darken a box (e.g. a rejected photo)."""
+        box = (s(x0), s(y0), s(x1), s(y1))
+        part = self.img.crop(box)
+        dark = Image.new(part.mode, part.size, (0, 0, 0))
+        self.img.paste(Image.blend(part, dark, alpha / 255), box[:2])
+
     def text(self, x, y, t, size, weight="Medium", fill="text", anchor="la", max_w=None):
         t = str(t)
         if max_w:

@@ -318,9 +318,11 @@ class ChecksRunner:
                 return
             self.proc = None
             self.shell.load_checks()
-            if rc == 2 and not self.warned:
+            if rc in (2, 3) and not self.warned:
                 self.warned = True
-                self.shell.local_alert("Shot checks can't run", "amber", "exiftool is missing: run the install again")
+                missing = "exiftool" if rc == 2 else "numpy"
+                self.shell.local_alert("Shot checks can't run" if rc == 2 else "Image checks can't run", "amber",
+                                       f"{missing} is missing: run the install again")
             self.next_start = now + 300
             return True
         if now < self.next_start or self.busy(st) or not v.get("path") or not self.shell.checks_dir():

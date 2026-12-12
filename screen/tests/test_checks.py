@@ -138,8 +138,8 @@ def test_results_from_the_old_rules_are_checked_again(tmp_path):
     out.mkdir()
     p = checks.result_path(str(out), "DUMPS/2026-12-12_1942_X")
     with open(p, "w") as f:
-        f.write('{"version": 1, "session": "DUMPS/2026-12-12_1942_X"}')
+        f.write(json.dumps({"version": checks.VERSION - 1, "session": "DUMPS/2026-12-12_1942_X"}))
     assert checks.pending(str(vault), str(out)) == ["DUMPS/2026-12-12_1942_X"]
     with open(p, "w") as f:
-        f.write('{"version": 2, "session": "DUMPS/2026-12-12_1942_X"}')
+        f.write(json.dumps({"version": checks.VERSION, "session": "DUMPS/2026-12-12_1942_X"}))
     assert checks.pending(str(vault), str(out)) == []

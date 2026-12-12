@@ -4,15 +4,23 @@ Never shows what isn't there: no vault → "No SSD"; every file is checked on th
 vault before it is drawn; previews are keyed by path, size and time.
 """
 
+import io
 import os
 import time
 
-from ogbpi_screen import kit
+from PIL import Image
+
+from ogbpi_screen import geotag, imagecheck, kit, marks, thumbs
 from ogbpi_screen.kit import CX, RX0, RX1, SPLIT, H, W
 from ogbpi_screen.model import day_label, hm, session_files, session_proof, sessions
 
 ROWS = 6
 GRID = 16
+# What the image checks say, as a badge: (text, fill, text colour). First that applies.
+BADGES = {"shake": ("SHAKE?", "amber", "dark"), "soft": ("SOFT", "amber", "dark"),
+          "blown": ("BLOWN", "red", "text"), "dark": ("DARK", "surface2", "text"),
+          "best": ("★ BEST", "green", "dark")}
+ORDER = ["shake", "soft", "blown", "dark", "best"]
 
 
 class App:
@@ -25,6 +33,15 @@ class App:
         self.files = []
         self.index = 0
         self._cache = (None, 0, [])
+        self.all_files = []
+        self.flagged_only = False
+        self.flags = {}       # stem -> [flags] (image checks)
+        self.img = {}         # stem -> measures
+        self.places = {}      # stem -> [lat, lon, gap]
+        self.marks = {}       # stem -> keep | reject
+        self.zoom = None      # (name, image) while zoomed in
+        self.img_done = 0
+        self.bursts = {}
 
     # ---- data ----------------------------------------------------------------------
 
@@ -54,7 +71,49 @@ class App:
 
     @property
     def fullscreen(self):
-        return self.mode == "viewer"
+        return self.mode in ("viewer", "zoom")
+
+    # ---- checks and marks of the open session -------------------------------------------
+
+    def load_session_checks(self):
+        d = self.api.checks_dir()
+        chk = self.api.check_of(self.session) or {}
+        img = imagecheck.load(d, self.session) if d else None
+        geo = geotag.load(d, self.session) if d else None
+        self.img = (img or {}).get("photos") or {}
+        self.img_done = sum(1 for m in self.img.values() if m)
+        self.flags = imagecheck.flags(img, chk.get("burst_stems")) if img else {}
+        self.places = (geo or {}).get("places") or {}
+        self.bursts = {s: b for b in chk.get("burst_stems") or [] for s in b}
+        self.marks = marks.load(self.marks_root(), self.api.vault_id, self.session)
+        self.apply_filter()
+
+    def marks_root(self):
+        return os.path.join(self.api.data_dir, "marks")
+
+    def apply_filter(self):
+        keep = self.files[self.index] if self.files and self.index < len(self.files) else None
+        if self.flagged_only:
+            self.files = [n for n in self.all_files
+                          if any(f != "best" for f in self.flags.get(stem(n), []))]
+        else:
+            self.files = list(self.all_files)
+        self.index = self.files.index(keep) if keep in self.files else 0
+
+    def mark(self, name, value):
+        marks.toggle(self.marks, stem(name), value)
+        self.save_marks()
+
+    def save_marks(self):
+        try:
+            marks.save(self.marks_root(), self.api.vault_id, self.session, self.marks)
+        except OSError as e:
+            self.api.alert(f"Mark not saved: {e}")
+
+    def soft_in_burst(self, name):
+        """The other frames of this photo's burst flagged soft or shake (never the best)."""
+        b = self.bursts.get(stem(name)) or []
+        return [s for s in b if s != stem(name) and {"soft", "shake"} & set(self.flags.get(s, []))]
 
     def draw(self, c):
         if not self.vault():
@@ -135,20 +194,52 @@ class App:
             if name in mf:
                 c.rect(x + tw - 24, y + 3, x + tw - 3, y + 17, "amber", r=6)
                 c.text(x + tw - 13, y + 4, "MF", 8.5, "Bold", fill="dark", anchor="ma")
+            fl = self.flags.get(stem(name), [])
+            for f in ORDER:
+                if f in fl:
+                    text, fill, fg = BADGES[f]
+                    tw2 = 7 + 5.6 * len(text)
+                    c.rect(x + 3, y + 3, x + 3 + tw2, y + 16, fill, r=5)
+                    c.text(x + 3 + tw2 / 2, y + 4, text, 7.5, "Bold", fill=fg, anchor="ma")
+                    break
+            m = self.marks.get(stem(name))
+            if m == marks.REJECT:
+                c.shade(x, y, x + tw, y + th)
+                c.icon(x + tw - 20, y + th - 20, "close", 16, fill="red")
+            elif m == marks.KEEP:
+                c.icon(x + tw - 20, y + th - 20, "check", 16, fill="green")
             c.tap(x, y, x + tw, y + th, ("app", "view", self.page * GRID + k))
         c.text(20, 268, self.checks_line(chk), 10.5, fill="muted", max_w=SPLIT - 90)
         c.text(SPLIT - 14, 268, f"{self.page + 1}/{pages}", 10.5, fill="muted", anchor="ra")
-        kit.button(c, 50, 92, "back", "Sessions", action=("app", "sessions"))
+        if not n and self.flagged_only:
+            c.text(20, 110, "Nothing flagged in this session", 12, fill="muted")
+        kit.button(c, 46, 82, "back", "Sessions", action=("app", "sessions"))
+        n_flag = sum(1 for f in self.flags.values() if any(x != "best" for x in f))
+        kit.button(c, 88, 124, "warning" if not self.flagged_only else "photos",
+                   "All photos" if self.flagged_only else f"Flagged ({n_flag})",
+                   fill="sel" if self.flagged_only else "btn",
+                   action=("app", "filter") if (n_flag or self.flagged_only) else None)
         if pages > 1:
-            kit.button(c, 98, 140, "up", "Prev page", action=("app", "gpage", -1) if self.page > 0 else None)
-            kit.button(c, 146, 188, "down", "Next page", action=("app", "gpage", 1) if self.page < pages - 1 else None)
+            kit.button(c, 130, 166, "up", "Prev page", action=("app", "gpage", -1) if self.page > 0 else None)
+            kit.button(c, 172, 206, "down", "Next page", action=("app", "gpage", 1) if self.page < pages - 1 else None)
 
-    @staticmethod
-    def checks_line(chk):
+    def checks_line(self, chk):
         """One line: what the shot checks found in this session (or that they haven't run yet)."""
         if not chk:
             return "Checks: not run yet"
         parts = []
+        counts = {}
+        for fl in self.flags.values():
+            for f in fl:
+                counts[f] = counts.get(f, 0) + 1
+        for f, word in (("shake", "shake?"), ("soft", "soft"), ("blown", "blown"), ("dark", "dark")):
+            if counts.get(f):
+                parts.append(f"{counts[f]} {word}")
+        total = len(imagecheck.stems(self.all_files))
+        if total and self.img_done < total:
+            parts.append(f"images {self.img_done}/{total}")
+        if self.places:
+            parts.append(f"{len(self.places)} placed")
         for key, word in (("manual_focus", "manual focus"), ("jpeg_only", "JPEG only")):
             if chk.get(key):
                 parts.append(f"{len(chk[key])} {word}")
@@ -176,9 +267,10 @@ class App:
         n = len(self.files)
         c.text(W - 76, bar + 15, f"{self.index + 1} / {n}", 11.5, "SemiBold", anchor="ma")
         self.draw_proof(c, name, bar)
+        self.draw_findings(c, name, bar - 24)
         # Tapping the left or right half of the photo also steps.
-        c.tap(0, 60, W / 2, bar, ("app", "step", -1))
-        c.tap(W / 2, 60, W, bar, ("app", "step", 1))
+        c.tap(0, 60, W / 2, bar - 48, ("app", "step", -1))
+        c.tap(W / 2, 60, W, bar - 48, ("app", "step", 1))
         if n > 1:
             for x, ic, d in ((W - 160, "back", -1), (W - 50, "next", 1)):
                 c.rect(x, bar + 6, x + 42, bar + 38, "btn", r=10, outline="btn_line")
@@ -188,6 +280,86 @@ class App:
         c.icon(12, 14, "back", 22)
         c.text(34, 17, "Grid", 12.5, "SemiBold")
         c.tap(0, 0, 110, 56, ("app", "grid"))
+        if im is not None:
+            c.rect(104, 8, 170, 44, "btn", r=12, outline="btn_line")
+            c.text(137, 17, "100%", 12.5, "SemiBold", anchor="ma")
+            c.tap(100, 0, 174, 56, ("app", "zoom"))
+        m = self.marks.get(stem(name))
+        for x0, x1, value, ic, label in ((W - 196, W - 104, marks.KEEP, "check", "Keep"),
+                                         (W - 98, W - 8, marks.REJECT, "close", "Reject")):
+            on = m == value
+            c.rect(x0, 8, x1, 44, "sel" if on else "btn", r=12, outline=None if on else "btn_line")
+            fg = "dark" if on else "text"
+            c.icon(x0 + 8, 15, ic, 20, fill=("green" if value == marks.KEEP else "red") if on else fg)
+            c.text(x0 + 32, 17, label, 12.5, "SemiBold", fill=fg)
+            c.tap(x0 - 3, 0, x1 + 3, 56, ("app", "mark", value))
+
+    def draw_findings(self, c, name, y1):
+        """One line above the proof: what the image checks and geotag say. Nothing if neither ran."""
+        st = stem(name)
+        fl = self.flags.get(st, [])
+        parts = [BADGES[f][0] for f in ORDER if f in fl]
+        m = self.img.get(st) or {}
+        burst = [b for b in self.bursts.get(st) or [] if "sharp" in (self.img.get(b) or {})]
+        if "sharp" in m and len(burst) > 1:
+            top = max(self.img[b]["sharp"] for b in burst)
+            where = " at the AF point" if m.get("af") else ""
+            if "best" in fl:
+                parts.append(f"sharpest of {len(burst)}{where}")
+            elif top:
+                parts.append(f"{100 * m['sharp'] / top:.0f}% of the best frame's detail{where}")
+        p = self.places.get(st)
+        if p:
+            parts.append(f"{p[0]:.5f}, {p[1]:.5f}")
+        if not parts:
+            return
+        c.rect(0, y1 - 24, W, y1, (0, 0, 0))
+        c.icon(10, y1 - 21, "place" if p and not fl else "tune", 16, fill="amber" if set(fl) - {"best"} else "muted")
+        rest = self.soft_in_burst(name) if "best" in fl else []
+        c.text(32, y1 - 19, " · ".join(parts), 10.5, fill=(230, 230, 230), max_w=W - 44 - (150 if rest else 0))
+        if rest:
+            undone = [s for s in rest if self.marks.get(s) != marks.REJECT]
+            label = f"Reject {len(rest)} soft" if undone else f"{len(rest)} rejected"
+            c.rect(W - 150, y1 - 23, W - 6, y1 - 1, "btn" if undone else "surface2", r=8,
+                   outline="btn_line" if undone else None)
+            c.text(W - 78, y1 - 19, label, 10.5, "SemiBold", fill="text" if undone else "muted", anchor="ma")
+            if undone:
+                c.tap(W - 154, y1 - 26, W, y1 + 2, ("app", "reject_soft"))
+
+    def draw_zoom(self, c):
+        """100% around the focus point (or the sharpest part). Tap anywhere to go back."""
+        name = self.files[self.index]
+        if not self.zoom or self.zoom[0] != name:
+            self.zoom = (name, self.crop_100(name))
+        im = self.zoom[1]
+        bar = H - 44
+        if im is not None:
+            c.paste(im, 0, 0, W, bar, r=0)
+        else:
+            c.text(W / 2, 140, "No full-size preview in this file", 14, "SemiBold", fill="muted", anchor="ma")
+        c.rect(0, bar, W, H, (0, 0, 0))
+        m = self.img.get(stem(name)) or {}
+        where = "AF point" if m.get("af") else ("sharpest area" if m.get("box") else "centre")
+        c.text(12, bar + 15, f"100% · {where} · tap to go back", 11.5, fill=(220, 220, 220))
+        c.tap(0, 0, W, H, ("app", "unzoom"))
+
+    def crop_100(self, name):
+        path = os.path.join(self.vault(), self.session, name)
+        try:
+            data = thumbs.preview_bytes(path)
+            if not data:
+                return None
+            im = Image.open(io.BytesIO(data))
+            im.load()
+        except (OSError, ValueError):
+            return None
+        box = (self.img.get(stem(name)) or {}).get("box")
+        cx = (box[0] + box[2]) / 2 if box else 0.5
+        cy = (box[1] + box[3]) / 2 if box else 0.5
+        w, h = kit.s(W), kit.s(H - 44)
+        x0 = int(min(max(cx * im.width - w / 2, 0), max(0, im.width - w)))
+        y0 = int(min(max(cy * im.height - h / 2, 0), max(0, im.height - h)))
+        return im.crop((x0, y0, x0 + w, y0 + h)).convert("RGB")
 
     def draw_proof(self, c, name, bar):
         """One line above the bar: what the backup recorded for this photo (never more than it knows)."""
@@ -222,12 +394,15 @@ class App:
             self.sel = max(0, min(len(ss) - 1, (self.page + a[1]) * ROWS))
         elif what == "open" and ss:
             self.session = ss[a[1]]["rel"]
-            self.files = session_files(self.vault(), self.session)
+            self.all_files = session_files(self.vault(), self.session)
+            self.files = list(self.all_files)
+            self.index = 0
             self.proof = session_proof(self.vault(), self.session)
             self.card = ss[a[1]]["card"]
             self.copied_at = ss[a[1]]["at"]
             self.page = 0
             self.mode = "grid"
+            self.load_session_checks()
         elif what == "owner":
             r = self.api.call("set-owner", session=a[1].split("/", 1)[-1], user=a[2])
             if not r.get("ok"):
@@ -246,3 +421,23 @@ class App:
         elif what == "grid":
             self.page = self.index // GRID
             self.mode = "grid"
+        elif what == "filter":
+            self.flagged_only = not self.flagged_only
+            self.apply_filter()
+            self.page = 0
+        elif what == "mark" and self.files:
+            self.mark(self.files[self.index], a[1])
+        elif what == "reject_soft" and self.files:
+            name = self.files[self.index]
+            for s in self.soft_in_burst(name):
+                self.marks[s] = marks.REJECT
+            self.marks[stem(name)] = marks.KEEP  # the best frame is kept, never rejected
+            self.save_marks()
+        elif what == "zoom":
+            self.mode = "zoom"
+        elif what == "unzoom":
+            self.mode = "viewer"
+
+
+def stem(name):
+    return os.path.splitext(name)[0]

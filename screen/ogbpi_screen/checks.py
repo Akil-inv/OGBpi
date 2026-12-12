@@ -19,6 +19,7 @@ Reads the vault only. Results: OUT_DIR/<session folder>.json on the boot card.
 A failure here never changes green / red.
 """
 
+import calendar
 import json
 import os
 import re
@@ -26,15 +27,17 @@ import subprocess
 import sys
 import time
 
+from . import geotag, imagecheck
 from .model import session_files
 
-VERSION = 2
+VERSION = 3
 RAW_EXT = (".nef", ".nrw", ".dng")
 BURST_GAP_S = 1.0
 BURST_MIN = 3
 CLOCK_AHEAD_S = 600
 BATCH = 200
-EXIF_TAGS = ["-Model", "-SerialNumber", "-FocusMode", "-Quality", "-DateTimeOriginal", "-SubSecTimeOriginal"]
+EXIF_TAGS = ["-Model", "-SerialNumber", "-FocusMode", "-Quality", "-DateTimeOriginal", "-SubSecTimeOriginal",
+             "-OffsetTimeOriginal"]
 FRAME = re.compile(r"(\d{4})$")
 FOLDER = re.compile(r"^(\d{3})")
 
@@ -83,6 +86,22 @@ def taken_at(tags):
 
 # ---- one session --------------------------------------------------------------------------
 
+def utc_of(tags):
+    """When the photo was taken, as UTC seconds: from the camera's own zone when it records
+    one (OffsetTimeOriginal), else the rig's zone. None without a date."""
+    s = str(tags.get("DateTimeOriginal") or "")
+    off = str(tags.get("OffsetTimeOriginal") or "")
+    m = re.match(r"^([+-])(\d\d):(\d\d)$", off)
+    if not m:
+        return taken_at(tags)
+    try:
+        t = calendar.timegm(time.strptime(s[:19], "%Y:%m:%d %H:%M:%S"))
+    except ValueError:
+        return None
+    sign = 1 if m.group(1) == "+" else -1
+    return t - sign * (int(m.group(2)) * 3600 + int(m.group(3)) * 60)
+
+
 def check_session(files, tags, copied_at, clock_ok):
     """files: names in the session (card order); tags: {name: exiftool row}."""
     manual, jpeg_only, frames, times = [], [], {}, []
@@ -120,7 +139,7 @@ def check_session(files, tags, copied_at, clock_ok):
             times.append((ts, name))
             newest = ts if newest is None else max(newest, ts)
     # Bursts: runs of frames less than a second apart (RAW+JPEG pairs count once).
-    seen, bursts, run = set(), [], []
+    seen, bursts, members, run = set(), [], [], []
     for ts, name in sorted(times):
         stem = os.path.splitext(name)[0]
         if stem in seen:
@@ -131,9 +150,16 @@ def check_session(files, tags, copied_at, clock_ok):
         else:
             if len(run) >= BURST_MIN:
                 bursts.append([run[0][1], len(run)])
+                members.append([os.path.splitext(n)[0] for _t, n in run])
             run = [(ts, name)]
     if len(run) >= BURST_MIN:
         bursts.append([run[0][1], len(run)])
+        members.append([os.path.splitext(n)[0] for _t, n in run])
+    utc = {}
+    for name in files:
+        u = utc_of(tags.get(name) or {})
+        if u is not None:
+            utc.setdefault(os.path.splitext(name)[0], round(u, 2))
     ahead = None
     if clock_ok and newest is not None and copied_at and newest - copied_at > CLOCK_AHEAD_S:
         ahead = int(newest - copied_at)
@@ -146,6 +172,8 @@ def check_session(files, tags, copied_at, clock_ok):
         "jpeg_only": jpeg_only,
         "clock_ahead_s": ahead,
         "bursts": bursts,
+        "burst_stems": members,
+        "utc": utc,
         "frames": {cam: [min(v), max(v), len(set(v))] for cam, v in frames.items()},
     }
 
@@ -260,6 +288,18 @@ def run(vault, out_dir, clock_ok):
         with open(p + ".tmp", "w") as f:
             json.dump(res, f)
         os.replace(p + ".tmp", p)
+    light = load_results(out_dir)
+    geotag.run(vault, out_dir, light)
+    # Image checks last (the slow part), newest backup first; saved as they go.
+    try:
+        imagecheck._np()
+    except ImportError:
+        print("checks: numpy missing: image checks skipped", file=sys.stderr)
+        return 3
+    for rel in sorted(light, reverse=True):
+        files = session_files(vault, rel)
+        if not imagecheck.complete(imagecheck.load(out_dir, rel), files):
+            imagecheck.analyse_session(vault, rel, files, out_dir)
     return 0
 
 
@@ -271,7 +311,7 @@ def load_results(out_dir):
     except OSError:
         return out
     for n in names:
-        if not n.endswith(".json"):
+        if not n.endswith(".json") or n.endswith((".img.json", ".geo.json")):
             continue
         try:
             with open(os.path.join(out_dir, n)) as f:

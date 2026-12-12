@@ -101,6 +101,13 @@ class Api:
     def check_of(self, session):
         return self.shell.checks.get(session)
 
+    def checks_dir(self):
+        return self.shell.checks_dir()
+
+    @property
+    def vault_id(self):
+        return self.shell.vault_id()
+
     def open(self, name, **kw):
         self.shell.open_app(name, **kw)
 
