@@ -76,6 +76,7 @@ def scenarios(vault_path=None):
                              last=[dict(last_green, verdict="Red", outcome=failed_outcome)],
                              alerts=[{"id": 3, "level": "red", "text": "2 files failed", "at": NOW}]),
         "S09-vault-full": status(vault=dict(v, usable=28_000_000_000, free=38_000_000_000),
+                                 cards=[dict(CARD, state="done")],
                                  last=[dict(last_green, verdict="Red", outcome=None,
                                             refused="vault full: needs 60400000000 bytes, has 28000000000 above "
                                                     "the reserve")]),

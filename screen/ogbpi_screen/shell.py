@@ -372,7 +372,12 @@ class Shell:
             self.view = None
         last = (st.get("last") or [None])[0]
         if last and (last.get("finished_at") or 0) > self.verdict_seen:
-            return screens.verdict(ctx, last)
+            present = {c.get("card_id") for c in st.get("cards") or []}
+            if last.get("refused") and last.get("card_id") not in present:
+                # Refused before writing (vault full) and the card is gone: nothing to keep.
+                self.verdict_seen = last["finished_at"]
+            else:
+                return screens.verdict(ctx, last)
         waiting = [c for c in st.get("cards") or [] if c.get("state") == "waiting_for_vault"]
         if waiting:
             return screens.s02_insert_vault(ctx, waiting[0])
