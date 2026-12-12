@@ -305,7 +305,8 @@ class Shell:
         v = (self.status or {}).get("vault") or {}
         try:
             return review.sync(self.gate, v.get("path"), self.checks_dir(),
-                               os.path.join(self.data_dir, "apps", "photos", "marks"), self.vault_id(), only)
+                               os.path.join(self.data_dir, "apps", "photos", "marks"), self.vault_id(), only,
+                               (self.status or {}).get("history") or [])
         except (OSError, ValueError) as e:
             self.log("review notes:", e)
             return 0

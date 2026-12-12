@@ -742,7 +742,8 @@ impl Core {
 
     /// Review notes from the screen, added to `<session>/.offload/review.jsonl`: one line
     /// per note, never rewritten (the last line about a file is the current one).
-    /// `mark`: keep / reject / null (cleared). `checks`: what the shot checks measured.
+    /// `mark`: keep / reject / null (cleared). `checks`: what the shot checks found about a
+    /// photo. `session`: about the whole backup.
     pub fn review_note(&self, session: &str, notes: &[Value]) -> Result<Value, String> {
         if session.is_empty() || session.contains('/') || session.starts_with('.') {
             return Err("bad session name".into());
@@ -753,6 +754,13 @@ impl Core {
         let at = now();
         let mut lines = Vec::with_capacity(notes.len());
         for n in notes {
+            if n["kind"] == "session" {
+                // About the whole backup (camera clock, frames missing, ...): no file.
+                let mut n = n.clone();
+                n["at"] = json!(at);
+                lines.push(n.to_string());
+                continue;
+            }
             let file = n["file"].as_str().ok_or("note without file")?;
             if file.is_empty() || file.starts_with('/') || file.split('/').any(|p| p == ".." || p == ".") {
                 return Err(format!("bad file {file:?}"));
@@ -764,7 +772,7 @@ impl Core {
                     }
                 }
                 Some("checks") => {}
-                _ => return Err("kind is mark or checks".into()),
+                _ => return Err("kind is mark, checks or session".into()),
             }
             let mut n = n.clone();
             n["at"] = json!(at);

@@ -167,8 +167,11 @@ def test_review_notes_send_only_what_changed(tmp_path):
     g = CoreGate(ok=False)
     assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 0   # no vault: nothing marked as sent
     g.ok = True
-    assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 3
-    assert {n["kind"] for n in g.notes["2026-12-18_0900_Z8"]} == {"checks"}
+    assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 4   # 3 photos + the session
+    sent = g.notes["2026-12-18_0900_Z8"]
+    assert {n["kind"] for n in sent} == {"checks", "session"}
+    p = next(n for n in sent if n.get("file") == "DCIM/100/DSC_1")
+    assert p["files"] == ["DCIM/100/DSC_1.JPG"] and p["manual_focus"] is False and "measure" in p
     assert review.sync(g, str(vault), str(out), str(mroot), "v1") == 0   # nothing changed
     marks.save(str(mroot), "v1", rel, {"DCIM/100/DSC_1": "reject"})
     assert review.sync(g, str(vault), str(out), str(mroot), "v1", only=rel) == 1

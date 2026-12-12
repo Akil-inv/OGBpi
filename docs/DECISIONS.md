@@ -905,12 +905,17 @@ photos, so it carries on where it stopped). `imagecheck.py`, `geotag.py`, `marks
 | Zoom | 100% of the embedded full-size preview around the AF point (else the sharpest area) | "100%" in the viewer |
 | Geotag | Every `.gpx` in any backup (put it on any card); nearest point within 2 min of the photo's UTC time (camera's OffsetTimeOriginal, else the rig's zone) | Lat/lon in the viewer; count in the grid line |
 
-**Review notes on the vault (item 13, as metadata):** every mark and every photo's
-check results are appended by the core to `<session>/.offload/review.jsonl`, one JSON
-line per photo and change, never rewritten (the last line about a file is the current
-one). Marks go at once; check results once a session is fully measured, and again only
-for photos whose results change (e.g. a GPX arrives). What to make of them (XMP for
-Bridge, a NAS catalogue) is decided later.
+**Review notes on the vault (item 13, as metadata; no XMP, not using Bridge):** every
+finding travels with the photos in `<session>/.offload/review.jsonl`, appended by the
+core, one JSON line per note, never rewritten (the last line about a file is the
+current one). Never written into the photo files: that would change what was proven.
+- `mark`: keep / reject / cleared, at once.
+- `checks`, per photo: its files (RAW+JPEG), camera, time taken (UTC), manual focus,
+  JPEG only, burst (first frame, size), flags (best, soft, shake, blown, dark), the
+  measures (sharpness, per-direction detail, clipping, AF point used) and the place.
+- `session`: cameras, camera clock ahead, burst count, and the findings in words
+  (manual focus, JPEG only, clock, frames missing before this card).
+Check results go once a session is fully measured, then only what changes.
 
 Needs `python3-numpy` (installed by install.sh); without it the light checks still run
 and an amber alert says the image checks can't.

@@ -30,7 +30,7 @@ import time
 from . import geotag, imagecheck
 from .model import session_files
 
-VERSION = 3
+VERSION = 4
 RAW_EXT = (".nef", ".nrw", ".dng")
 BURST_GAP_S = 1.0
 BURST_MIN = 3
@@ -155,8 +155,12 @@ def check_session(files, tags, copied_at, clock_ok):
     if len(run) >= BURST_MIN:
         bursts.append([run[0][1], len(run)])
         members.append([os.path.splitext(n)[0] for _t, n in run])
-    utc = {}
+    utc, cam_of = {}, {}
     for name in files:
+        t = tags.get(name) or {}
+        cam = " ".join(str(t.get(k) or "") for k in ("Model", "SerialNumber")).strip()
+        if cam:
+            cam_of.setdefault(os.path.splitext(name)[0], cam)
         u = utc_of(tags.get(name) or {})
         if u is not None:
             utc.setdefault(os.path.splitext(name)[0], round(u, 2))
@@ -174,6 +178,7 @@ def check_session(files, tags, copied_at, clock_ok):
         "bursts": bursts,
         "burst_stems": members,
         "utc": utc,
+        "cameras_of": cam_of,
         "frames": {cam: [min(v), max(v), len(set(v))] for cam, v in frames.items()},
     }
 

@@ -843,6 +843,9 @@ fn review_notes_are_appended_never_rewritten() {
     let all = fs::read_to_string(&log).unwrap();
     assert!(all.starts_with(&first), "earlier lines stay as they were");
     assert_eq!(all.lines().count(), 3);
+    t.core.review_note(&name, &[json!({"kind": "session", "clock_ahead_s": 3600})]).unwrap();
+    let all = fs::read_to_string(&log).unwrap();
+    assert_eq!(all.lines().count(), 4);
     assert!(all.lines().all(|l| serde_json::from_str::<Value>(l).unwrap()["at"].is_u64()));
     // Refused: outside the session, unknown kinds and marks, no vault.
     for bad in [
