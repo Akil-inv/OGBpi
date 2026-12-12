@@ -85,6 +85,7 @@ def scenarios(vault_path=None):
                                     system=dict(BASE["system"], temp_c=76.0, throttled=0x4),
                                     alerts=[{"id": 1, "level": "amber", "text": "Power dipped during the backup",
                                              "at": NOW}]),
+        "vault-ejected": status(vault=None, vault_ejected="VAULT 1TB", cards=[dict(CARD, state="waiting_for_vault")]),
     }
 
 

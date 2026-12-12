@@ -151,6 +151,7 @@ def main(argv=None):
     minute = None
     dirty = True
     runner = ChecksRunner(shell, log)
+    shell.before_eject = runner.stop
 
     while True:
         now = time.time()

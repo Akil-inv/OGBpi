@@ -265,6 +265,8 @@ struct State {
     cards: BTreeMap<String, CardSlot>,
     pending: BTreeMap<String, Pending>,
     ignored: BTreeMap<String, String>,
+    /// A vault closed with Eject and still plugged in: (device, label).
+    ejected: Option<(String, String)>,
     queue: VecDeque<String>,
     questions: Questions,
     run: Option<RunView>,
@@ -444,6 +446,7 @@ impl Core {
         if st.cards.contains_key(&devs)
             || st.pending.contains_key(&devs)
             || st.vault.as_ref().map(|v| v.dev == devs) == Some(true)
+            || st.ejected.as_ref().map(|e| e.0 == devs) == Some(true)
         {
             return Ok(json!({"already": true}));
         }
@@ -538,6 +541,9 @@ impl Core {
         let devs = dev.to_string_lossy().into_owned();
         let mut st = self.st.lock().unwrap();
         st.alerts.retain(|a| a.dev.as_deref() != Some(devs.as_str()));
+        if st.ejected.as_ref().map(|e| e.0 == devs) == Some(true) {
+            st.ejected = None;
+        }
         st.questions.cancel_for(&devs);
         if let Some(p) = st.pending.remove(&devs) {
             self.ops.detach(&p.mount);
@@ -732,6 +738,66 @@ impl Core {
             + "\n";
         fsutil::atomic_write(&dir.join("SESSION.txt"), new.as_bytes()).map_err(|e| e.to_string())?;
         Ok(json!({"ok": true}))
+    }
+
+    /// Close the vault so it can be unplugged: to swap in one with more space, or to
+    /// back up someone else's cards to their own disk. Not while a backup runs.
+    /// Cards still in wait for the next vault; one that didn't finish (vault full,
+    /// failed) is tried again there.
+    pub fn eject_vault(&self) -> Result<Value, String> {
+        let mut st = self.st.lock().unwrap();
+        if let Some(vc) = st.vault_check.as_ref() {
+            vc.stop.store(true, Ordering::SeqCst);
+        }
+        // Give a vault check up to 10 s to let go of the vault.
+        for _ in 0..100 {
+            if !st.vault_check.as_ref().is_some_and(|v| v.running) {
+                break;
+            }
+            drop(st);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            st = self.st.lock().unwrap();
+        }
+        if st.run.is_some() {
+            return Err("Backup running: eject the vault when it is done".into());
+        }
+        if st.vault_check.as_ref().is_some_and(|v| v.running) {
+            return Err("Vault check still stopping: try again".into());
+        }
+        drop(self.vault_io.lock().unwrap()); // the last run's vault log is written
+        let v = st.vault.take().ok_or("No vault in")?;
+        unsafe { libc::sync() };
+        let clean = self.ops.unmount(&v.mount).is_ok();
+        if !clean {
+            // Something still has a file open: read-only first (nothing left to write),
+            // then let go of it.
+            let _ = disk::remount_readonly(&v.mount);
+            self.ops.detach(&v.mount);
+        }
+        st.ejected = Some((v.dev.clone(), v.probe.label.clone()));
+        let unfinished = |st: &State, id: &str| {
+            st.last
+                .iter()
+                .find(|l| l.card_id == id && l.kind == "backup")
+                .is_some_and(|l| l.verdict != Some(Verdict::Green))
+        };
+        let again: Vec<String> = st
+            .cards
+            .iter()
+            .filter(|(_, c)| {
+                c.state == CardState::Queued || (c.state == CardState::Done && unfinished(&st, &c.card_id))
+            })
+            .map(|(d, _)| d.clone())
+            .collect();
+        for d in again {
+            if let Some(c) = st.cards.get_mut(&d) {
+                c.state = CardState::WaitingForVault;
+            }
+        }
+        st.queue.clear();
+        log_line(&self.paths.data_dir, &json!({"eject_vault": v.probe.label, "clean": clean}));
+        self.publish(&mut st, true);
+        Ok(json!({"ok": true, "clean": clean}))
     }
 
     /// Ask the active run to stop cleanly (shutdown during a backup).
@@ -1028,6 +1094,7 @@ impl Core {
             "questions": st.questions.open(),
             "cards": st.cards.values().collect::<Vec<_>>(),
             "ignored": st.ignored,
+            "vault_ejected": st.ejected.as_ref().map(|e| &e.1),
             "queue": st.queue,
             "run": st.run,
             "last": st.last,

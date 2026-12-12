@@ -9,6 +9,7 @@
 //!   fo-ctl flight restore                         apply the saved setting (root only)
 //!   fo-ctl activity                               a touch on the screen: restart the idle timer
 //!   fo-ctl reverify [<device>]                    re-verify the inserted card
+//!   fo-ctl vault eject                            close the vault so it can be unplugged
 //!   fo-ctl dismiss <alert-id>                     dismiss an amber alert
 //!   fo-ctl config schema                          settings, allowed values, current values
 //!   fo-ctl config apply <file>                    check and replace ogbpi.toml (old one kept)
@@ -25,7 +26,7 @@ use serde_json::{json, Value};
 fn usage() -> ! {
     eprintln!(
         "usage: fo-ctl status | answer <id> camera|vault [--confirm] | set-owner <session> <user> \
-         | shutdown [--force] | flight on|off|restore | infield on|off | activity | reverify [<device>] | dismiss <id> \
+         | shutdown [--force] | flight on|off|restore | infield on|off | activity | reverify [<device>] | vault eject | dismiss <id> \
          | config schema | config apply <file> | disk added|removed <device>"
     );
     std::process::exit(2)
@@ -47,6 +48,7 @@ fn main() {
         ["infield", mode @ ("on" | "off")] => json!({"cmd": "infield", "mode": mode}),
         ["activity"] => json!({"cmd": "activity"}),
         ["reverify"] => json!({"cmd": "reverify"}),
+        ["vault", "eject"] => json!({"cmd": "eject-vault"}),
         ["reverify", dev] => json!({"cmd": "reverify", "dev": dev}),
         ["dismiss", id] => json!({"cmd": "dismiss", "id": id.parse::<u64>().unwrap_or_else(|_| usage())}),
         ["config", "schema"] => json!({"cmd": "config-schema"}),

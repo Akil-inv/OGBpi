@@ -755,3 +755,69 @@ fn card_pulled_mid_copy_alert_stays_until_that_card_backs_up_green() {
     t.core.disk_removed(&c);
     assert!(reds(&t).is_empty());
 }
+
+#[test]
+fn eject_vault_then_a_new_vault_takes_the_card_that_did_not_fit() {
+    let t = T::new();
+    let v = t.disk("sda1", "AAAA-0001", 1000 * GB);
+    t.core.disk_added(&v).unwrap();
+    t.core.answer(t.question_id(), Kind::Vault, true).unwrap();
+    let c = t.disk("sdb1", "1A2B-3C4D", 64 * GB);
+    t.shoot("sdb1", 2);
+    t.core.disk_added(&c).unwrap();
+    t.core.wait_idle();
+    assert_eq!(t.status()["last"][0]["verdict"], "Green");
+    t.core.eject_vault().unwrap();
+    let s = t.status();
+    assert!(s["vault"].is_null());
+    assert_eq!(s["vault_ejected"], "SDA1");
+    assert_eq!(s["cards"][0]["state"], "done", "a green card is not copied again");
+    // Still plugged: not taken back. Unplugged: gone from the status.
+    assert_eq!(t.core.disk_added(&v).unwrap()["already"], true);
+    t.core.disk_removed(&v);
+    assert!(t.status()["vault_ejected"].is_null());
+    // A card inserted now waits; a new disk becomes the vault and takes it.
+    let c2 = t.disk("sdc1", "2B3C-4D5E", 64 * GB);
+    t.shoot("sdc1", 3);
+    t.core.disk_added(&c2).unwrap();
+    if let Some(id) = t.status()["questions"][0]["id"].as_u64() {
+        t.core.answer(id, Kind::CameraCard, false).unwrap();
+    }
+    assert!(t.status()["cards"].as_array().unwrap().iter().any(|c| c["state"] == "waiting_for_vault"));
+    let v2 = t.disk("sdd1", "BBBB-0002", 1000 * GB);
+    t.core.disk_added(&v2).unwrap();
+    t.core.answer(t.question_id(), Kind::Vault, true).unwrap();
+    t.core.wait_idle();
+    let s = t.status();
+    assert_eq!(s["last"][0]["verdict"], "Green");
+    assert!(t.root("sdd1").join("DUMPS").exists());
+    // Not while nothing is in.
+    t.core.disk_removed(&v2);
+    assert!(t.core.eject_vault().is_err());
+}
+
+#[test]
+fn vault_full_then_swap_the_card_backs_up_to_the_new_vault() {
+    let t = T::new();
+    // A reserve bigger than the disk: the first vault is "full".
+    t.core.config_apply("users = [\"A\"]\n[settings]\nvault_reserve_gb = 500\n").unwrap();
+    let v = t.disk("sda1", "AAAA-0001", 1000 * GB);
+    t.core.disk_added(&v).unwrap();
+    t.core.answer(t.question_id(), Kind::Vault, true).unwrap();
+    let c = t.disk("sdb1", "1A2B-3C4D", 64 * GB);
+    t.shoot("sdb1", 2);
+    t.core.disk_added(&c).unwrap();
+    t.core.wait_idle();
+    assert!(t.status()["last"][0]["refused"].as_str().unwrap().contains("vault full"));
+    // Swap: eject, unplug, a vault with room (here: a smaller reserve).
+    t.core.eject_vault().unwrap();
+    assert_eq!(t.status()["cards"][0]["state"], "waiting_for_vault");
+    t.core.disk_removed(&v);
+    t.core.config_apply("users = [\"A\"]\n[settings]\nvault_reserve_gb = 1\n").unwrap();
+    let v2 = t.disk("sdc1", "CCCC-0003", 1000 * GB);
+    t.core.disk_added(&v2).unwrap();
+    t.core.answer(t.question_id(), Kind::Vault, true).unwrap();
+    t.core.wait_idle();
+    assert_eq!(t.status()["last"][0]["verdict"], "Green");
+    assert!(t.root("sdc1").join("DUMPS").exists());
+}

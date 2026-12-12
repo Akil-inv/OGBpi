@@ -151,6 +151,7 @@ class Shell:
         self.armed = None
         self.armed_at = 0.0
         self.verdict_seen = 0
+        self.before_eject = None         # stops readers of the vault (shot checks) first
         self.local_alerts = []
         self.shutting = None             # None, or the core's reply to shutdown
         self.canvas = None
@@ -360,6 +361,8 @@ class Shell:
             if run.get("phase") == "card_done":
                 return screens.s05_card_done(ctx, run)
             return screens.s04_copying(ctx, run)
+        if st.get("vault_ejected"):
+            return screens.s_vault_out(ctx, st)
         if self.view == "menu":
             return self.menu(ctx)
         if self.view:
@@ -442,6 +445,7 @@ class Shell:
         kit.button(c, 106, 158, "flight", "Tap again" if armed else ("Flight on" if flight_on else "Flight off"),
                    f"Tap twice to turn {'off' if flight_on else 'on'}", fill="amber" if armed else "btn",
                    action=("arm", "flight"))
+        screens.eject_button(ctx, c, 164, 206)
         kit.nav(c, "Menu", armed=ctx.armed)
         return c
 
@@ -537,6 +541,13 @@ class Shell:
             r = self.gate.call("shutdown", force=True)
             if r.get("ok"):
                 self.shutting = r.get("result") or {}
+            self.result(r)
+        elif key == "eject":
+            if self.before_eject:
+                self.before_eject()
+            r = self.gate.call("eject-vault")
+            if r.get("ok"):
+                self.view = None
             self.result(r)
         elif key.startswith("vault:"):
             qid = int(key.split(":", 1)[1])

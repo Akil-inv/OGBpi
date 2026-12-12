@@ -57,6 +57,7 @@ impl Gate {
             && matches!(
                 cmd,
                 "answer" | "set-owner" | "flight" | "infield" | "activity" | "reverify" | "dismiss"
+                    | "eject-vault"
             )
         {
             self.core.touch();
@@ -123,6 +124,7 @@ impl Gate {
             "flight-restore" => Ok(self.core.flight_restore()),
             "activity" => Ok(json!({"ok": true})),
             "reverify" => self.core.reverify(req["dev"].as_str().unwrap_or("")),
+            "eject-vault" => self.core.eject_vault(),
             "dismiss" => self.core.dismiss(req["id"].as_u64().ok_or("missing id")?),
             "config-schema" => Ok(self.core.config_schema()),
             "config-apply" => self.core.config_apply(&s("text")?),
@@ -153,7 +155,7 @@ pub fn allowed(c: Caller, cmd: &str) -> bool {
         "disk-added" | "disk-removed" => c == Caller::Root,
         "config-schema" => true,
         "answer" | "set-owner" | "shutdown" | "flight" | "infield" | "activity" | "reverify" | "dismiss"
-        | "config-apply" => {
+        | "eject-vault" | "config-apply" => {
             matches!(c, Caller::Root | Caller::Screen)
         }
         // flight-restore (boot unit) and health-report (fo-health): root only.

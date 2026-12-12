@@ -401,3 +401,28 @@ def test_viewer_shows_what_the_backup_recorded(tmp_path, vault):
     assert app.files[0] in app.proof[1]
     sh.act(("app", "view", 0))
     sh.render()
+
+
+def test_eject_vault_is_a_double_tap_and_then_says_unplug(tmp_path, vault):
+    sc = fixtures.scenarios(vault)
+    gate = FakeGate()
+    sh = make_shell(tmp_path, gate)
+    sh.update(sc["S01-home"])
+    sh.view = "menu"
+    sh.render()
+    taps = [t for t in sh.canvas.taps if t[4] == ("arm", "eject")]
+    assert taps, "Eject vault in the Menu"
+    x, y = (taps[0][0] + taps[0][2]) / 2, (taps[0][1] + taps[0][3]) / 2
+    sh.tap(x, y)
+    assert gate.calls == []
+    sh.render()
+    sh.tap(x, y)
+    assert gate.calls[-1][0] == "eject-vault"
+    sh.update(sc["vault-ejected"])
+    sh.render()
+    assert not any(t[4] == ("arm", "eject") for t in sh.canvas.taps)
+    # The Vault full screen offers it too.
+    sh = make_shell(tmp_path)
+    sh.update(sc["S09-vault-full"])
+    sh.render()
+    assert any(t[4] == ("arm", "eject") for t in sh.canvas.taps)

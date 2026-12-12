@@ -462,7 +462,41 @@ def s09_vault_full(ctx, last):
     c.text(RX0 + 14, 86, "Swap in a", 13, "Bold")
     c.text(RX0 + 14, 104, "vault with", 13, "Bold")
     c.text(RX0 + 14, 122, f"{gb(nb - hb)} more" if m else "more space", 13, "Bold")
-    c.text(RX0 + 14, 148, "Backup restarts by itself", 10.5, fill="red_soft")
+    c.text(RX0 + 14, 142, "Backup restarts by itself", 10.5, fill="red_soft")
+    eject_button(ctx, c, 160, 206)
+    kit.nav(c, "Home", armed=ctx.armed)
+    return c
+
+
+def eject_button(ctx, c, y0, y1):
+    """Close the vault so it can be unplugged (double tap). Only with a vault in and no backup running."""
+    st = ctx.status
+    ok = bool(st.get("vault")) and not st.get("run")
+    armed = ctx.armed == "eject"
+    kit.button(c, y0, y1, "eject", "Tap again" if armed else "Eject vault",
+               ("To swap it · tap twice" if ok else "Not while copying") if y1 - y0 >= 46 else None,
+               fill="amber" if armed else "btn", action=("arm", "eject") if ok else None)
+
+
+def s_vault_out(ctx, st):
+    """Vault closed with Eject and still plugged in."""
+    c = shell(ctx)
+    kit.panes(c)
+    c.icon(20, 56, "eject", 26, fill="green")
+    c.text(52, 56, "Vault closed", 22, "Bold")
+    c.text(20, 90, "SAFE TO UNPLUG", 15, "Bold", fill="green")
+    c.text(20, 122, f"Unplug {st.get('vault_ejected')},", 13, max_w=SPLIT - 34)
+    c.text(20, 142, "then plug in the next vault.", 13, max_w=SPLIT - 34)
+    waiting = [x for x in st.get("cards") or [] if x.get("state") == "waiting_for_vault"]
+    if waiting:
+        n = len(waiting)
+        c.text(20, 178, f"{n} card{'s' if n != 1 else ''} waiting: backed up as soon", 11.5, fill="muted")
+        c.text(20, 196, "as the next vault is in.", 11.5, fill="muted")
+    c.text(20, 236, "A disk used as a vault before is taken", 11, fill="muted")
+    c.text(20, 252, "back as it is; a new one is asked about.", 11, fill="muted")
+    c.icon(CX, 70, "vault", 40, fill="muted", anchor="ma")
+    c.text(CX, 124, "Next vault", 14, "Bold", anchor="ma")
+    c.text(CX, 146, "goes here", 14, "Bold", anchor="ma")
     kit.nav(c, "Home", armed=ctx.armed)
     return c
 
@@ -526,4 +560,5 @@ def busy_lock_overlay(c):
 
 
 __all__ = ["s01_home", "s02_insert_vault", "s03_question", "s04_copying", "s05_card_done", "s06_reverify",
-           "s07_verified", "s08_failed", "s09_vault_full", "verdict", "s15_shutdown", "no_core", "H"]
+           "s07_verified", "s08_failed", "s09_vault_full", "verdict", "s15_shutdown", "no_core", "H",
+           "eject_button", "s_vault_out"]
